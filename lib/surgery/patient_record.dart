@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 enum VitalShift {
@@ -8,14 +10,37 @@ enum VitalShift {
   final String label;
 }
 
+enum PatientOperationList {
+  tomorrow('لستة باكر'),
+  evening('لستة مسائية');
+
+  const PatientOperationList(this.label);
+
+  final String label;
+}
+
 class SurgeryDepartment {
   const SurgeryDepartment._();
 
   static const String general = 'general';
   static const String oncology = 'oncology';
+  static const String pediatric = 'pediatric';
 
-  static String label(String department) =>
-      department == oncology ? 'جراحة الأورام' : 'الجراحة العامة';
+  static String label(String department) => switch (department) {
+    general => 'الجراحة العامة',
+    oncology => 'جراحة الأورام',
+    pediatric => 'جراحة الأطفال',
+    'neurosurgery' => 'جراحة المخ والأعصاب',
+    'orthopedic' => 'جراحة العظام',
+    'urology' => 'جراحة المسالك البولية',
+    'vascular' => 'جراحة الأوعية الدموية',
+    'cardiothoracic' => 'جراحة القلب والصدر',
+    'plastic' => 'جراحة التجميل',
+    'ent' => 'جراحة الأنف والأذن والحنجرة',
+    'ophthalmology' => 'جراحة العيون',
+    'maxillofacial' => 'جراحة الوجه والفكين',
+    _ => 'قسم جراحي',
+  };
 
   static Color accent(String department) => department == oncology
       ? const Color(0xFF7A4CB3)
@@ -34,6 +59,127 @@ String formatPatientTime(DateTime date) {
   return '$hour:$minute';
 }
 
+String? _patientDateJson(DateTime? date) => date == null
+    ? null
+    : DateTime(date.year, date.month, date.day).toIso8601String();
+
+String patientVitalAuditKey(DateTime date, VitalShift shift, String field) {
+  final day = DateTime(date.year, date.month, date.day);
+  return 'vital_readings:${formatPatientDate(day)}:${shift.name}:$field';
+}
+
+typedef PatientAgeParts = ({int years, int months, int days});
+
+PatientAgeParts? parsePatientAgeParts(String age) {
+  int? readUnit(List<String> units) {
+    final pattern = units.map(RegExp.escape).join('|');
+    final match = RegExp(
+      '([0-9]+)\\s*(?:$pattern)',
+      caseSensitive: false,
+    ).firstMatch(age);
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  final years = readUnit(['years', 'year', 'yrs', 'yr', 'سنوات', 'سنة', 'سنه']);
+  final months = readUnit([
+    'months',
+    'month',
+    'mths',
+    'mth',
+    'mos',
+    'mo',
+    'أشهر',
+    'اشهر',
+    'شهور',
+    'شهر',
+  ]);
+  final days = readUnit(['days', 'day', 'أيام', 'ايام', 'يوم']);
+  if (years == null && months == null && days == null) return null;
+
+  return (years: years ?? 0, months: months ?? 0, days: days ?? 0);
+}
+
+String? formatPatientAge({
+  required String years,
+  required String months,
+  required String days,
+}) {
+  final normalizedYears = years.trim();
+  final normalizedMonths = months.trim();
+  final normalizedDays = days.trim();
+  if (normalizedYears.isEmpty &&
+      normalizedMonths.isEmpty &&
+      normalizedDays.isEmpty) {
+    return '';
+  }
+
+  final parsedYears = normalizedYears.isEmpty
+      ? 0
+      : int.tryParse(normalizedYears);
+  final parsedMonths = normalizedMonths.isEmpty
+      ? 0
+      : int.tryParse(normalizedMonths);
+  final parsedDays = normalizedDays.isEmpty ? 0 : int.tryParse(normalizedDays);
+  if (parsedYears == null ||
+      parsedMonths == null ||
+      parsedDays == null ||
+      parsedMonths > 11 ||
+      parsedDays > 30) {
+    return null;
+  }
+
+  final parts = <String>[
+    if (parsedYears > 0) '$parsedYears سنة',
+    if (parsedMonths > 0) '$parsedMonths شهر',
+    if (parsedDays > 0) '$parsedDays يوم',
+  ];
+  return parts.isEmpty ? '0 يوم' : parts.join(' ');
+}
+
+String patientAgeAtDate({
+  required String age,
+  required DateTime? recordedAt,
+  DateTime? now,
+}) {
+  final parts = parsePatientAgeParts(age);
+  if (parts == null || recordedAt == null) return age;
+
+  final today = now ?? DateTime.now();
+  final end = DateTime(today.year, today.month, today.day);
+  final start = DateTime(recordedAt.year, recordedAt.month, recordedAt.day);
+  if (!end.isAfter(start)) return age;
+
+  final birth = DateTime(
+    start.year - parts.years,
+    start.month - parts.months,
+    start.day - parts.days,
+  );
+  var currentYears = end.year - birth.year;
+  var currentMonths = end.month - birth.month;
+  var currentDays = end.day - birth.day;
+  if (currentDays < 0) {
+    currentMonths -= 1;
+    currentDays += DateTime(end.year, end.month, 0).day;
+  }
+  if (currentMonths < 0) {
+    currentYears -= 1;
+    currentMonths += 12;
+  }
+
+  return formatPatientAge(
+        years: currentYears.toString(),
+        months: currentMonths.toString(),
+        days: currentDays.toString(),
+      ) ??
+      age;
+}
+
+double? patientAgeInMonths(String age) {
+  final parts = parsePatientAgeParts(age);
+  if (parts == null) return null;
+  return parts.years * 12 + parts.months + parts.days / 30.4375;
+}
+
 List<String> _stringList(Object? value) {
   return (value as List<dynamic>? ?? const [])
       .map((item) => item.toString())
@@ -45,6 +191,56 @@ List<Map<String, dynamic>> _mapList(Object? value) {
       .whereType<Map>()
       .map((item) => Map<String, dynamic>.from(item))
       .toList(growable: false);
+}
+
+Map<String, PatientFieldAudit> _patientFieldAudits(Object? value) {
+  if (value is! Map) return const {};
+  return {
+    for (final entry in value.entries)
+      if (entry.value is Map)
+        entry.key.toString(): PatientFieldAudit.fromJson(
+          Map<String, dynamic>.from(entry.value as Map),
+        ),
+  };
+}
+
+bool _hasAuditValue(Object? value) {
+  if (value == null) return false;
+  if (value is String) return value.trim().isNotEmpty;
+  if (value is Iterable) return value.isNotEmpty;
+  if (value is Map) return value.isNotEmpty;
+  return true;
+}
+
+Map<String, Object?> _vitalReadingAuditValues(VitalReading reading) => {
+  patientVitalAuditKey(reading.date, reading.shift, 'bp'): reading.bp,
+  patientVitalAuditKey(reading.date, reading.shift, 'hr'): reading.hr,
+  patientVitalAuditKey(reading.date, reading.shift, 'rr'): reading.rr,
+  patientVitalAuditKey(reading.date, reading.shift, 'spo2'): reading.spo2,
+  patientVitalAuditKey(reading.date, reading.shift, 'temp'): reading.temp,
+  patientVitalAuditKey(reading.date, reading.shift, 'conscious_level'):
+      reading.consciousLevel,
+};
+
+class PatientFieldAudit {
+  final String updatedBy;
+  final DateTime? updatedAt;
+
+  const PatientFieldAudit({required this.updatedBy, this.updatedAt});
+
+  factory PatientFieldAudit.fromJson(Map<String, dynamic> json) {
+    return PatientFieldAudit(
+      updatedBy: '${json['updated_by'] ?? ''}',
+      updatedAt: json['updated_at'] == null
+          ? null
+          : DateTime.tryParse('${json['updated_at']}'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'updated_by': updatedBy,
+    'updated_at': updatedAt?.toUtc().toIso8601String(),
+  };
 }
 
 class VitalReading {
@@ -108,14 +304,34 @@ class VitalReading {
 class DoctorOrder {
   final String text;
   final DateTime createdAt;
+  final PatientOperationList? operationList;
+  final DateTime? operationDate;
   bool done;
 
-  DoctorOrder({required this.text, required this.createdAt, this.done = false});
+  DoctorOrder({
+    required this.text,
+    required this.createdAt,
+    this.operationList,
+    this.operationDate,
+    this.done = false,
+  });
 
   factory DoctorOrder.fromJson(Map<String, dynamic> json) {
+    final operationListName = json['operation_list'];
+    PatientOperationList? operationList;
+    for (final list in PatientOperationList.values) {
+      if (list.name == operationListName) {
+        operationList = list;
+        break;
+      }
+    }
     return DoctorOrder(
       text: '${json['text'] ?? ''}',
       createdAt: DateTime.tryParse('${json['created_at']}') ?? DateTime.now(),
+      operationList: operationList,
+      operationDate: json['operation_date'] == null
+          ? null
+          : DateTime.tryParse('${json['operation_date']}'),
       done: json['done'] == true,
     );
   }
@@ -124,6 +340,8 @@ class DoctorOrder {
     return {
       'text': text,
       'created_at': createdAt.toIso8601String(),
+      'operation_list': operationList?.name,
+      'operation_date': _patientDateJson(operationDate),
       'done': done,
     };
   }
@@ -162,10 +380,42 @@ class PatientTest {
   }
 }
 
+class DrainRecord {
+  final String name;
+  final String nature;
+  final String volume;
+  final String duration;
+
+  const DrainRecord({
+    required this.name,
+    required this.nature,
+    required this.volume,
+    this.duration = '',
+  });
+
+  factory DrainRecord.fromJson(Map<String, dynamic> json) {
+    return DrainRecord(
+      name: '${json['name'] ?? ''}',
+      nature: '${json['nature'] ?? ''}',
+      volume: '${json['volume'] ?? ''}',
+      duration: '${json['duration'] ?? ''}',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'nature': nature,
+    'volume': volume,
+    'duration': duration,
+  };
+}
+
 class PatientRecord {
   final String? id;
   final String department;
   final String name;
+  final String age;
+  final DateTime? ageRecordedAt;
   final String fileNumber;
   final String roomNumber;
   final String diagnosis;
@@ -181,6 +431,8 @@ class PatientRecord {
   final List<String> pastHistory;
   final List<String> operationHistory;
   final List<VitalReading> vitalReadings;
+  final List<DrainRecord> drains;
+  final String physicalExamination;
   final List<PatientTest> labs;
   final List<PatientTest> imaging;
   final String lastOperativeDetails;
@@ -188,6 +440,10 @@ class PatientRecord {
   final String currentTreatmentDetail;
   final String currentDose;
   final List<DoctorOrder> doctorOrders;
+  final DateTime? admissionDate;
+  final DateTime? dischargeDate;
+  final bool isEmergency;
+  final Map<String, PatientFieldAudit> fieldAudit;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -195,6 +451,8 @@ class PatientRecord {
     this.id,
     this.department = SurgeryDepartment.general,
     required this.name,
+    this.age = '',
+    this.ageRecordedAt,
     required this.fileNumber,
     required this.roomNumber,
     required this.diagnosis,
@@ -210,6 +468,8 @@ class PatientRecord {
     this.pastHistory = const [],
     this.operationHistory = const [],
     this.vitalReadings = const [],
+    this.drains = const [],
+    this.physicalExamination = '',
     this.labs = const [],
     this.imaging = const [],
     this.lastOperativeDetails = '',
@@ -217,15 +477,93 @@ class PatientRecord {
     this.currentTreatmentDetail = '',
     this.currentDose = '',
     this.doctorOrders = const [],
+    this.admissionDate,
+    this.dischargeDate,
+    this.isEmergency = false,
+    this.fieldAudit = const {},
     this.createdAt,
     this.updatedAt,
   });
 
-  PatientRecord copyWith({List<DoctorOrder>? doctorOrders}) {
+  String get currentAge =>
+      patientAgeAtDate(age: age, recordedAt: ageRecordedAt ?? createdAt);
+
+  double? get ageInMonths => patientAgeInMonths(currentAge);
+
+  Map<String, Object?> get _auditValues => {
+    'name': name,
+    'age': currentAge,
+    'file_number': fileNumber,
+    'room_number': roomNumber,
+    'diagnosis': diagnosis,
+    'status_label': statusLabel,
+    'doctor': doctor,
+    'residence': residence,
+    'phone': phone,
+    'photo': photoPath == null ? null : {'path': photoPath, 'name': photoName},
+    'signs': signs,
+    'symptoms': symptoms,
+    'past_history': pastHistory,
+    'operation_history': operationHistory,
+    'vital_readings': vitalReadings.map((item) => item.toJson()).toList(),
+    for (final reading in vitalReadings) ..._vitalReadingAuditValues(reading),
+    'drains': drains.map((item) => item.toJson()).toList(),
+    'physical_examination': physicalExamination,
+    'labs': labs.map((item) => item.toJson()).toList(),
+    'imaging': imaging.map((item) => item.toJson()).toList(),
+    'last_operative_details': lastOperativeDetails,
+    'current_treatment': currentTreatment,
+    'current_treatment_detail': currentTreatmentDetail,
+    'current_dose': currentDose,
+    'doctor_orders': doctorOrders.map((item) => item.toJson()).toList(),
+    'admission_date': _patientDateJson(admissionDate),
+    'discharge_date': _patientDateJson(dischargeDate),
+    if (isEmergency) 'is_emergency': true,
+  };
+
+  PatientRecord withUpdatedFieldAudit({
+    required PatientRecord? previous,
+    required String updatedBy,
+    DateTime? updatedAt,
+  }) {
+    final oldValues = previous?._auditValues;
+    final audits = Map<String, PatientFieldAudit>.of(fieldAudit);
+    final timestamp = (updatedAt ?? DateTime.now()).toUtc();
+
+    for (final entry in _auditValues.entries) {
+      final changed = previous == null
+          ? _hasAuditValue(entry.value)
+          : jsonEncode(oldValues![entry.key]) != jsonEncode(entry.value);
+      if (changed) {
+        audits[entry.key] = PatientFieldAudit(
+          updatedBy: updatedBy,
+          updatedAt: timestamp,
+        );
+      }
+    }
+
+    return copyWith(fieldAudit: audits);
+  }
+
+  PatientRecord copyWith({
+    String? age,
+    DateTime? ageRecordedAt,
+    List<DoctorOrder>? doctorOrders,
+    List<DrainRecord>? drains,
+    String? physicalExamination,
+    Map<String, PatientFieldAudit>? fieldAudit,
+    DateTime? admissionDate,
+    DateTime? dischargeDate,
+    bool clearAdmissionDate = false,
+    bool clearDischargeDate = false,
+    bool? isEmergency,
+  }) {
     return PatientRecord(
       id: id,
       department: department,
       name: name,
+      age: age ?? this.age,
+      ageRecordedAt: ageRecordedAt ?? this.ageRecordedAt,
       fileNumber: fileNumber,
       roomNumber: roomNumber,
       diagnosis: diagnosis,
@@ -241,6 +579,8 @@ class PatientRecord {
       pastHistory: pastHistory,
       operationHistory: operationHistory,
       vitalReadings: vitalReadings,
+      drains: drains ?? this.drains,
+      physicalExamination: physicalExamination ?? this.physicalExamination,
       labs: labs,
       imaging: imaging,
       lastOperativeDetails: lastOperativeDetails,
@@ -248,6 +588,14 @@ class PatientRecord {
       currentTreatmentDetail: currentTreatmentDetail,
       currentDose: currentDose,
       doctorOrders: doctorOrders ?? this.doctorOrders,
+      admissionDate: clearAdmissionDate
+          ? null
+          : admissionDate ?? this.admissionDate,
+      dischargeDate: clearDischargeDate
+          ? null
+          : dischargeDate ?? this.dischargeDate,
+      isEmergency: isEmergency ?? this.isEmergency,
+      fieldAudit: fieldAudit ?? this.fieldAudit,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );
@@ -269,6 +617,10 @@ class PatientRecord {
       id: json['id'] as String?,
       department: department,
       name: '${json['name'] ?? ''}',
+      age: '${details['age'] ?? ''}',
+      ageRecordedAt: details['age_recorded_at'] == null
+          ? null
+          : DateTime.tryParse('${details['age_recorded_at']}'),
       fileNumber: '${json['file_number'] ?? ''}',
       roomNumber: '${json['room_number'] ?? ''}',
       diagnosis: '${json['diagnosis'] ?? ''}',
@@ -286,6 +638,10 @@ class PatientRecord {
       vitalReadings: _mapList(
         details['vital_readings'],
       ).map(VitalReading.fromJson).toList(growable: false),
+      drains: _mapList(
+        details['drains'],
+      ).map(DrainRecord.fromJson).toList(growable: false),
+      physicalExamination: '${details['physical_examination'] ?? ''}',
       labs: _mapList(
         details['labs'],
       ).map(PatientTest.fromJson).toList(growable: false),
@@ -299,6 +655,14 @@ class PatientRecord {
       doctorOrders: _mapList(
         details['doctor_orders'],
       ).map(DoctorOrder.fromJson).toList(growable: false),
+      admissionDate: details['admission_date'] == null
+          ? null
+          : DateTime.tryParse('${details['admission_date']}'),
+      dischargeDate: details['discharge_date'] == null
+          ? null
+          : DateTime.tryParse('${details['discharge_date']}'),
+      isEmergency: details['is_emergency'] == true,
+      fieldAudit: _patientFieldAudits(details['field_audit']),
       createdAt: json['created_at'] == null
           ? null
           : DateTime.tryParse('${json['created_at']}'),
@@ -324,9 +688,13 @@ class PatientRecord {
       'details': {
         'signs': signs,
         'symptoms': symptoms,
+        'age': age,
+        'age_recorded_at': ageRecordedAt?.toIso8601String(),
         'past_history': pastHistory,
         'operation_history': operationHistory,
         'vital_readings': vitalReadings.map((item) => item.toJson()).toList(),
+        'drains': drains.map((drain) => drain.toJson()).toList(),
+        'physical_examination': physicalExamination,
         'labs': labs.map((item) => item.toJson()).toList(),
         'imaging': imaging.map((item) => item.toJson()).toList(),
         'last_operative_details': lastOperativeDetails,
@@ -334,6 +702,13 @@ class PatientRecord {
         'current_treatment_detail': currentTreatmentDetail,
         'current_dose': currentDose,
         'doctor_orders': doctorOrders.map((item) => item.toJson()).toList(),
+        'admission_date': _patientDateJson(admissionDate),
+        'discharge_date': _patientDateJson(dischargeDate),
+        'is_emergency': isEmergency,
+        'field_audit': {
+          for (final entry in fieldAudit.entries)
+            entry.key: entry.value.toJson(),
+        },
       },
     };
   }

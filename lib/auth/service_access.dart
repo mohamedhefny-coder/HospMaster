@@ -1,61 +1,218 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Services a subscriber can request. [key] matches `service_access.service`
-/// in the database.
-enum HospService {
-  generalSurgery(
-    'general_surgery',
-    'الجراحة العامة',
-    'General Surgery',
-    Icons.local_hospital_outlined,
-  ),
-  oncologySurgery(
-    'oncology_surgery',
-    'جراحة الأورام',
-    'Oncology Surgery',
-    Icons.healing_outlined,
-  ),
-  pediatricSurgery(
-    'pediatric_surgery',
-    'جراحة الأطفال',
-    'Pediatric Surgery',
-    Icons.child_care_outlined,
-  ),
-  obgynClinic(
-    'obgyn_clinic',
-    'عيادة النسا والتوليد',
-    'Obstetrics & Gynecology Clinic',
-    Icons.pregnant_woman_rounded,
-  ),
-  pediatricsClinic(
-    'pediatrics_clinic',
-    'عيادة الأطفال',
-    'Pediatrics Clinic',
-    Icons.child_care_rounded,
-  ),
-  otherWaitingLists(
-    'other_waiting_lists',
-    'قوائم انتظار الأقسام الأخرى',
-    'Other Departments Waiting Lists',
-    Icons.format_list_numbered_rounded,
+/// A service a subscriber can request. [key] matches `service_access.service`.
+class HospService {
+  const HospService._({
+    required this.key,
+    required this.arabicName,
+    required this.englishName,
+    required this.icon,
+    this.departmentKey,
+    this.isSurgicalDepartment = false,
+  });
+
+  static const generalSurgery = HospService._(
+    key: 'general_surgery',
+    arabicName: 'الجراحة العامة',
+    englishName: 'General Surgery',
+    icon: Icons.local_hospital_outlined,
+    departmentKey: 'general',
+    isSurgicalDepartment: true,
+  );
+  static const oncologySurgery = HospService._(
+    key: 'oncology_surgery',
+    arabicName: 'جراحة الأورام',
+    englishName: 'Oncology Surgery',
+    icon: Icons.healing_outlined,
+    departmentKey: 'oncology',
+    isSurgicalDepartment: true,
+  );
+  static const pediatricSurgery = HospService._(
+    key: 'pediatric_surgery',
+    arabicName: 'جراحة الأطفال',
+    englishName: 'Pediatric Surgery',
+    icon: Icons.child_care_outlined,
+    departmentKey: 'pediatric',
+    isSurgicalDepartment: true,
+  );
+  static const neurosurgery = HospService._(
+    key: 'neurosurgery',
+    arabicName: 'جراحة المخ والأعصاب',
+    englishName: 'Neurosurgery',
+    icon: Icons.psychology_outlined,
+    departmentKey: 'neurosurgery',
+    isSurgicalDepartment: true,
+  );
+  static const orthopedicSurgery = HospService._(
+    key: 'orthopedic_surgery',
+    arabicName: 'جراحة العظام',
+    englishName: 'Orthopedic Surgery',
+    icon: Icons.accessibility_new_rounded,
+    departmentKey: 'orthopedic',
+    isSurgicalDepartment: true,
+  );
+  static const urologySurgery = HospService._(
+    key: 'urology_surgery',
+    arabicName: 'جراحة المسالك البولية',
+    englishName: 'Urology',
+    icon: Icons.water_drop_outlined,
+    departmentKey: 'urology',
+    isSurgicalDepartment: true,
+  );
+  static const vascularSurgery = HospService._(
+    key: 'vascular_surgery',
+    arabicName: 'جراحة الأوعية الدموية',
+    englishName: 'Vascular Surgery',
+    icon: Icons.bloodtype_outlined,
+    departmentKey: 'vascular',
+    isSurgicalDepartment: true,
+  );
+  static const cardiothoracicSurgery = HospService._(
+    key: 'cardiothoracic_surgery',
+    arabicName: 'جراحة القلب والصدر',
+    englishName: 'Cardiothoracic Surgery',
+    icon: Icons.favorite_border_rounded,
+    departmentKey: 'cardiothoracic',
+    isSurgicalDepartment: true,
+  );
+  static const plasticSurgery = HospService._(
+    key: 'plastic_surgery',
+    arabicName: 'جراحة التجميل',
+    englishName: 'Plastic Surgery',
+    icon: Icons.face_retouching_natural_outlined,
+    departmentKey: 'plastic',
+    isSurgicalDepartment: true,
+  );
+  static const entSurgery = HospService._(
+    key: 'ent_surgery',
+    arabicName: 'جراحة الأنف والأذن والحنجرة',
+    englishName: 'ENT Surgery',
+    icon: Icons.hearing_outlined,
+    departmentKey: 'ent',
+    isSurgicalDepartment: true,
+  );
+  static const ophthalmologySurgery = HospService._(
+    key: 'ophthalmology_surgery',
+    arabicName: 'جراحة العيون',
+    englishName: 'Ophthalmology',
+    icon: Icons.visibility_outlined,
+    departmentKey: 'ophthalmology',
+    isSurgicalDepartment: true,
+  );
+  static const maxillofacialSurgery = HospService._(
+    key: 'maxillofacial_surgery',
+    arabicName: 'جراحة الوجه والفكين',
+    englishName: 'Maxillofacial Surgery',
+    icon: Icons.face_outlined,
+    departmentKey: 'maxillofacial',
+    isSurgicalDepartment: true,
+  );
+  static const obgynClinic = HospService._(
+    key: 'obgyn_clinic',
+    arabicName: 'عيادة النسا والتوليد',
+    englishName: 'Obstetrics & Gynecology Clinic',
+    icon: Icons.pregnant_woman_rounded,
+  );
+  static const pediatricsClinic = HospService._(
+    key: 'pediatrics_clinic',
+    arabicName: 'عيادة الأطفال',
+    englishName: 'Pediatrics Clinic',
+    icon: Icons.child_care_rounded,
+  );
+  static const otherWaitingLists = HospService._(
+    key: 'other_waiting_lists',
+    arabicName: 'قوائم انتظار الأقسام الأخرى',
+    englishName: 'Other Departments Waiting Lists',
+    icon: Icons.format_list_numbered_rounded,
   );
 
-  const HospService(this.key, this.arabicName, this.englishName, this.icon);
+  static const values = <HospService>[
+    generalSurgery,
+    oncologySurgery,
+    pediatricSurgery,
+    neurosurgery,
+    orthopedicSurgery,
+    urologySurgery,
+    vascularSurgery,
+    cardiothoracicSurgery,
+    plasticSurgery,
+    entSurgery,
+    ophthalmologySurgery,
+    maxillofacialSurgery,
+    obgynClinic,
+    pediatricsClinic,
+    otherWaitingLists,
+  ];
+
+  static const surgicalDepartments = <HospService>[
+    generalSurgery,
+    oncologySurgery,
+    pediatricSurgery,
+    neurosurgery,
+    orthopedicSurgery,
+    urologySurgery,
+    vascularSurgery,
+    cardiothoracicSurgery,
+    plasticSurgery,
+    entSurgery,
+    ophthalmologySurgery,
+    maxillofacialSurgery,
+  ];
+
+  static String customDepartmentKey(String id) => 'surgery_department_$id';
+
+  factory HospService.customDepartment({
+    required String id,
+    required String name,
+  }) => HospService._(
+    key: customDepartmentKey(id),
+    arabicName: name,
+    englishName: name,
+    icon: Icons.medical_services_outlined,
+    departmentKey: id,
+    isSurgicalDepartment: true,
+  );
 
   final String key;
   final String arabicName;
   final String englishName;
   final IconData icon;
+  final String? departmentKey;
+  final bool isSurgicalDepartment;
 
   String label(bool isArabic) => isArabic ? arabicName : englishName;
 
-  static HospService? fromKey(String key) {
-    for (final service in values) {
+  static HospService? fromKey(
+    String key, {
+    Iterable<HospService> additionalServices = const [],
+  }) {
+    for (final service in [...values, ...additionalServices]) {
       if (service.key == key) return service;
     }
     return null;
   }
+
+  @override
+  bool operator ==(Object other) => other is HospService && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
+}
+
+class SurgeryDepartmentService {
+  const SurgeryDepartmentService({required this.id, required this.name});
+
+  factory SurgeryDepartmentService.fromRow(Map<String, dynamic> row) =>
+      SurgeryDepartmentService(
+        id: row['id'] as String,
+        name: row['name'] as String,
+      );
+
+  final String id;
+  final String name;
+
+  HospService get service => HospService.customDepartment(id: id, name: name);
 }
 
 enum AccessStatus {
@@ -85,12 +242,18 @@ class ServiceAccessEntry {
     this.requestedAt,
   });
 
-  factory ServiceAccessEntry.fromRow(Map<String, dynamic> row) {
+  factory ServiceAccessEntry.fromRow(
+    Map<String, dynamic> row, {
+    Iterable<HospService> availableServices = HospService.values,
+  }) {
     return ServiceAccessEntry(
       id: row['id'] as String,
       userId: row['user_id'] as String?,
       email: (row['email'] as String? ?? '').toLowerCase(),
-      service: HospService.fromKey(row['service'] as String? ?? ''),
+      service: HospService.fromKey(
+        row['service'] as String? ?? '',
+        additionalServices: availableServices,
+      ),
       status: AccessStatus.fromKey(row['status'] as String? ?? ''),
       requestedAt: DateTime.tryParse(row['requested_at'] as String? ?? ''),
     );
@@ -148,13 +311,18 @@ String formatLastSeen(DateTime? lastSeen, bool isArabic, {DateTime? now}) {
 
 /// What the signed-in user is allowed to open.
 class ServiceAccess {
-  const ServiceAccess({required this.isAdmin, required this.statuses});
+  const ServiceAccess({
+    required this.isAdmin,
+    required this.statuses,
+    this.availableServices = HospService.values,
+  });
 
   factory ServiceAccess.forUser(
     Iterable<ServiceAccessEntry> entries, {
     required bool isAdmin,
     required String? userId,
     required String? email,
+    Iterable<HospService> availableServices = HospService.values,
   }) {
     final mail = email?.toLowerCase();
     final statuses = <HospService, AccessStatus>{};
@@ -165,11 +333,22 @@ class ServiceAccess {
           (userId != null && entry.userId == userId) || entry.email == mail;
       if (mine) statuses[service] = entry.status;
     }
-    return ServiceAccess(isAdmin: isAdmin, statuses: statuses);
+    final services = List<HospService>.unmodifiable(availableServices);
+    if (isAdmin) {
+      for (final service in services) {
+        statuses[service] = AccessStatus.approved;
+      }
+    }
+    return ServiceAccess(
+      isAdmin: isAdmin,
+      statuses: statuses,
+      availableServices: services,
+    );
   }
 
   final bool isAdmin;
   final Map<HospService, AccessStatus> statuses;
+  final List<HospService> availableServices;
 
   Set<HospService> get approved => {
     for (final entry in statuses.entries)
@@ -184,27 +363,64 @@ class ServiceAccessRepository {
     : _client = client ?? Supabase.instance.client;
 
   static const _table = 'service_access';
+  static const _departmentsTable = 'surgery_departments';
 
   final SupabaseClient _client;
 
   User? get _user => _client.auth.currentUser;
 
-  Future<List<ServiceAccessEntry>> _select() async {
+  Future<List<SurgeryDepartmentService>> listSurgeryDepartments() async {
+    final rows = await _client
+        .from(_departmentsTable)
+        .select('id, name')
+        .order('name');
+    return [
+      for (final row in rows)
+        SurgeryDepartmentService.fromRow(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  Future<List<HospService>> listServices() async => [
+    ...HospService.values,
+    for (final department in await listSurgeryDepartments()) department.service,
+  ];
+
+  Future<SurgeryDepartmentService> createSurgeryDepartment(String name) async {
+    final row = await _client
+        .from(_departmentsTable)
+        .insert({'name': name.trim()})
+        .select('id, name')
+        .single();
+    return SurgeryDepartmentService.fromRow(Map<String, dynamic>.from(row));
+  }
+
+  Future<List<ServiceAccessEntry>> _select(
+    Iterable<HospService> availableServices,
+  ) async {
     final rows = await _client
         .from(_table)
         .select()
         .order('requested_at', ascending: false);
-    return rows.map(ServiceAccessEntry.fromRow).toList();
+    return rows
+        .map(
+          (row) => ServiceAccessEntry.fromRow(
+            Map<String, dynamic>.from(row as Map),
+            availableServices: availableServices,
+          ),
+        )
+        .toList();
   }
 
   Future<ServiceAccess> loadMine() async {
     final user = _user;
-    final entries = await _select();
+    final services = await listServices();
+    final entries = await _select(services);
     return ServiceAccess.forUser(
       entries,
       isAdmin: user?.appMetadata['role'] == 'admin',
       userId: user?.id,
       email: user?.email,
+      availableServices: services,
     );
   }
 
@@ -224,7 +440,10 @@ class ServiceAccessRepository {
   }
 
   /// Admin only (enforced by RLS).
-  Future<List<ServiceAccessEntry>> listAll() => _select();
+  Future<List<ServiceAccessEntry>> listAll() async {
+    final services = await listServices();
+    return _select(services);
+  }
 
   /// Admin only: every registered account with its last activity.
   Future<List<RegisteredUser>> listUsers() async {
@@ -263,8 +482,15 @@ class ServiceAccessRepository {
   /// sign up or sign in with that address.
   Future<void> grant(String email, Iterable<HospService> services) async {
     final mail = email.trim().toLowerCase();
-    final existing = (await _client.from(_table).select().eq('email', mail))
-        .map(ServiceAccessEntry.fromRow)
+    final availableServices = await listServices();
+    final rows = await _client.from(_table).select().eq('email', mail);
+    final existing = rows
+        .map(
+          (row) => ServiceAccessEntry.fromRow(
+            Map<String, dynamic>.from(row as Map),
+            availableServices: availableServices,
+          ),
+        )
         .toList();
     for (final service in services) {
       final match = existing.where((entry) => entry.service == service);

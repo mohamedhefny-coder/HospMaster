@@ -17,6 +17,7 @@ class AdminAccessPage extends StatefulWidget {
 class _AdminAccessPageState extends State<AdminAccessPage> {
   final _repository = ServiceAccessRepository();
   List<ServiceAccessEntry>? _entries;
+  List<HospService> _services = HospService.values;
   List<RegisteredUser> _registered = const [];
   String? _error;
   bool _busy = false;
@@ -33,6 +34,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
   Future<void> _load() async {
     try {
       final entries = await _repository.listAll();
+      final services = await _repository.listServices();
       var registered = _registered;
       try {
         registered = await _repository.listUsers();
@@ -42,6 +44,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       if (mounted) {
         setState(() {
           _entries = entries;
+          _services = services;
           _registered = registered;
           _error = null;
         });
@@ -84,6 +87,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       builder: (_) => _AddUserDialog(
         isArabic: widget.isArabic,
         emails: [for (final user in _registered) user.email],
+        services: _services,
       ),
     );
     if (user == null) return;
@@ -315,7 +319,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
       children: [
-        for (final service in HospService.values)
+        for (final service in _services)
           _serviceCard(service, [
             for (final entry in entries)
               if (entry.service == service &&
@@ -362,10 +366,15 @@ class _NewUser {
 }
 
 class _AddUserDialog extends StatefulWidget {
-  const _AddUserDialog({required this.isArabic, required this.emails});
+  const _AddUserDialog({
+    required this.isArabic,
+    required this.emails,
+    required this.services,
+  });
 
   final bool isArabic;
   final List<String> emails;
+  final List<HospService> services;
 
   @override
   State<_AddUserDialog> createState() => _AddUserDialogState();
@@ -452,7 +461,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
                   ],
                 ),
               const SizedBox(height: 8),
-              for (final service in HospService.values)
+              for (final service in widget.services)
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,

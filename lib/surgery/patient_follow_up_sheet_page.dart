@@ -1,19 +1,26 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hospmaster/auth/account_button.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'custom_field_options.dart';
 import 'patient_record.dart';
+import 'patient_profile_page.dart';
 import 'patient_repository.dart';
 
 export 'patient_record.dart';
 
 class PatientFollowUpSheetPage extends StatefulWidget {
   final SurgeryPatientRepository? repository;
+  final String department;
+  final String? departmentName;
 
-  const PatientFollowUpSheetPage({super.key, this.repository});
+  const PatientFollowUpSheetPage({
+    super.key,
+    this.repository,
+    this.department = SurgeryDepartment.general,
+    this.departmentName,
+  });
 
   @override
   State<PatientFollowUpSheetPage> createState() =>
@@ -23,30 +30,312 @@ class PatientFollowUpSheetPage extends StatefulWidget {
 class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
   late final SurgeryPatientRepository _repository =
       widget.repository ?? SurgeryPatientRepository();
+  String get _departmentName =>
+      widget.departmentName ?? SurgeryDepartment.label(widget.department);
+  List<PatientRecord> _patients = [];
+  bool _isLoading = true;
+  String? _loadError;
 
-  Future<void> _addPatient() async {
+  @override
+  void initState() {
+    super.initState();
+    _loadPatients();
+  }
+
+  Future<void> _loadPatients() async {
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    try {
+      final patients = await _repository.fetchPatients(widget.department);
+      if (!mounted) return;
+      setState(() {
+        _patients = patients;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = describeSupabaseError(error);
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _addPatient({bool isEmergency = false}) async {
     final patient = await Navigator.of(context).push<PatientRecord>(
       MaterialPageRoute(
         builder: (_) => PatientDetailsPage(
           isNew: true,
-          department: SurgeryDepartment.general,
+          department: widget.department,
           repository: _repository,
-          patient: const PatientRecord(
-            department: SurgeryDepartment.general,
+          patient: PatientRecord(
+            department: widget.department,
             name: '',
             fileNumber: '',
             roomNumber: '',
             diagnosis: '',
             statusLabel: 'جديد',
-            accentColor: Color(0xFF1E6FD9),
+            accentColor: SurgeryDepartment.accent(widget.department),
+            isEmergency: isEmergency,
           ),
         ),
       ),
     );
     if (patient == null || !mounted) return;
 
+    setState(() {
+      _patients.removeWhere((item) => item.id == patient.id);
+      _patients.insert(0, patient);
+    });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تم حفظ المريض في قسم الجراحة العامة.')),
+      SnackBar(
+        content: Text(
+          isEmergency
+              ? 'تم حفظ الحالة في طوارئ $_departmentName.'
+              : 'تم حفظ المريض في $_departmentName.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPatient(PatientRecord patient) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PatientProfilePage(patient: patient, repository: _repository),
+      ),
+    );
+    if (mounted) _loadPatients();
+  }
+
+  bool _isSameDay(DateTime? date, DateTime target) =>
+      date != null &&
+      date.year == target.year &&
+      date.month == target.month &&
+      date.day == target.day;
+
+  List<PatientRecord> _patientsForOperationList(
+    PatientOperationList list,
+    DateTime date,
+  ) {
+    return _patients
+        .where(
+          (patient) =>
+              patient.dischargeDate == null &&
+              patient.doctorOrders.any(
+                (order) =>
+                    !order.done &&
+                    order.operationList == list &&
+                    _isSameDay(order.operationDate, date),
+              ),
+        )
+        .toList(growable: false);
+  }
+
+  Widget _patientCard(PatientRecord patient) {
+    final details = [
+      if (patient.diagnosis.isNotEmpty) patient.diagnosis,
+      if (patient.fileNumber.isNotEmpty) 'ملف ${patient.fileNumber}',
+      if (patient.roomNumber.isNotEmpty) 'غرفة ${patient.roomNumber}',
+      if (patient.admissionDate != null)
+        'دخول ${formatPatientDate(patient.admissionDate!)}',
+      _departmentName,
+    ].join(' • ');
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: patient.accentColor,
+          child: const Icon(Icons.person, color: Colors.white),
+        ),
+        title: Text(patient.name),
+        subtitle: details.isEmpty ? null : Text(details),
+        trailing: const Icon(Icons.chevron_left),
+        onTap: () => _openPatient(patient),
+      ),
+    );
+  }
+
+  Widget _patientListTab({
+    required List<PatientRecord> patients,
+    required String emptyMessage,
+    String? addButtonLabel,
+    Future<void> Function()? onAdd,
+  }) {
+    final Widget patientList;
+    if (_isLoading && _patients.isEmpty) {
+      patientList = const Center(child: CircularProgressIndicator());
+    } else if (_loadError != null && _patients.isEmpty) {
+      patientList = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('تعذر تحميل المرضى'),
+              const SizedBox(height: 8),
+              Text(_loadError!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _loadPatients,
+                icon: const Icon(Icons.refresh),
+                label: const Text('إعادة المحاولة'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else if (patients.isEmpty) {
+      patientList = Center(child: Text(emptyMessage));
+    } else {
+      patientList = RefreshIndicator(
+        onRefresh: _loadPatients,
+        child: ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          itemCount: patients.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            return _patientCard(patients[index]);
+          },
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        if (onAdd != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: FilledButton.icon(
+              onPressed: onAdd,
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+              label: Text(addButtonLabel ?? 'إضافة مريض'),
+            ),
+          ),
+        Expanded(child: patientList),
+      ],
+    );
+  }
+
+  Widget _activeBookingTab() => _patientListTab(
+    patients: _patients
+        .where(
+          (patient) => !patient.isEmergency && patient.dischargeDate == null,
+        )
+        .toList(growable: false),
+    emptyMessage: 'لا يوجد مرضى في الحجز النشط',
+    addButtonLabel: 'إضافة مريض',
+    onAdd: _addPatient,
+  );
+
+  Widget _emergencyTab() => _patientListTab(
+    patients: _patients
+        .where(
+          (patient) => patient.isEmergency && patient.dischargeDate == null,
+        )
+        .toList(growable: false),
+    emptyMessage: 'لا توجد حالات طوارئ مسجلة',
+    addButtonLabel: 'إضافة حالة طوارئ',
+    onAdd: () => _addPatient(isEmergency: true),
+  );
+
+  Widget _dischargeTab() => _patientListTab(
+    patients: _patients
+        .where((patient) => patient.dischargeDate != null)
+        .toList(growable: false),
+    emptyMessage: 'لا توجد حالات خروج مسجلة',
+  );
+
+  Widget _operationListSection({
+    required PatientOperationList list,
+    required DateTime date,
+    required List<PatientRecord> patients,
+  }) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFD9E1EA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${list.label} · ${formatPatientDate(date)}',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF16324F),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (patients.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('لا يوجد مرضى في هذه القائمة'),
+            )
+          else
+            for (var index = 0; index < patients.length; index++) ...[
+              if (index > 0) const SizedBox(height: 8),
+              _patientCard(patients[index]),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _operationListsTab() {
+    final today = DateTime.now();
+    final tomorrow = DateTime(today.year, today.month, today.day + 1);
+    final todayDate = DateTime(today.year, today.month, today.day);
+    if (_isLoading && _patients.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_loadError != null && _patients.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('تعذر تحميل المرضى: $_loadError'),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _loadPatients,
+              icon: const Icon(Icons.refresh),
+              label: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadPatients,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          _operationListSection(
+            list: PatientOperationList.tomorrow,
+            date: tomorrow,
+            patients: _patientsForOperationList(
+              PatientOperationList.tomorrow,
+              tomorrow,
+            ),
+          ),
+          _operationListSection(
+            list: PatientOperationList.evening,
+            date: todayDate,
+            patients: _patientsForOperationList(
+              PatientOperationList.evening,
+              todayDate,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -55,12 +344,19 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: DefaultTabController(
-        length: 3,
+        length: 4,
         child: Scaffold(
           backgroundColor: const Color(0xFFF5F7FB),
           appBar: AppBar(
-            title: const Text('قسم الجراحة العامة'),
-            actions: const [AccountButton()],
+            title: Text('قوائم $_departmentName'),
+            actions: [
+              const AccountButton(),
+              IconButton(
+                tooltip: 'تحديث',
+                onPressed: _isLoading ? null : _loadPatients,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
           ),
           body: SafeArea(
             child: Column(
@@ -80,7 +376,7 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
                     ],
                   ),
                   child: TabBar(
-                    isScrollable: false,
+                    isScrollable: true,
                     indicator: BoxDecoration(
                       gradient: const LinearGradient(
                         colors: [Color(0xFF1E6FD9), Color(0xFF22A38A)],
@@ -95,6 +391,7 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
                       Tab(text: 'حجز نشط'),
                       Tab(text: 'طوارئ'),
                       Tab(text: 'خروج'),
+                      Tab(text: 'قائمة العمليات'),
                     ],
                   ),
                 ),
@@ -102,86 +399,15 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
                 Expanded(
                   child: TabBarView(
                     children: [
-                      Center(
-                        child: FilledButton.icon(
-                          onPressed: _addPatient,
-                          icon: const Icon(Icons.person_add_alt_1_rounded),
-                          label: const Text('إضافة مريض'),
-                        ),
-                      ),
-                      _buildTabPlaceholder(
-                        context,
-                        title: 'الطوارئ',
-                        description:
-                            'يمكنك هنا لاحقًا تسجيل الحالات الحرجة، تقييم الوصول السريع، والإجراءات العاجلة داخل القسم.',
-                        icon: Icons.emergency_outlined,
-                      ),
-                      _buildTabPlaceholder(
-                        context,
-                        title: 'الخروج',
-                        description:
-                            'يمكنك هنا لاحقًا تسجيل قرار الخروج، التعليمات النهائية، وموعد المراجعة بعد العملية.',
-                        icon: Icons.logout_outlined,
-                      ),
+                      _activeBookingTab(),
+                      _emergencyTab(),
+                      _dischargeTab(),
+                      _operationListsTab(),
                     ],
                   ),
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTabPlaceholder(
-    BuildContext context, {
-    required String title,
-    required String description,
-    required IconData icon,
-  }) {
-    final theme = Theme.of(context);
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFFFFFFFF), Color(0xFFF1F7FF)],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-            ),
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x12000000),
-                blurRadius: 18,
-                offset: Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 48, color: theme.colorScheme.primary),
-              const SizedBox(height: 16),
-              Text(
-                title,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                description,
-                style: theme.textTheme.bodyMedium,
-                textAlign: TextAlign.center,
-              ),
-            ],
           ),
         ),
       ),
@@ -486,6 +712,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
 
   final ImagePicker _imagePicker = ImagePicker();
   late final TextEditingController _nameController;
+  late final TextEditingController _ageYearsController;
+  late final TextEditingController _ageMonthsController;
+  late final TextEditingController _ageDaysController;
   late final TextEditingController _residenceController;
   late final TextEditingController _phoneController;
   late final TextEditingController _fileNumberController;
@@ -496,14 +725,29 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   final TextEditingController _currentTreatmentController =
       TextEditingController();
   final TextEditingController _currentDoseController = TextEditingController();
-  final TextEditingController _bpController = TextEditingController();
+  final TextEditingController _systolicController = TextEditingController();
+  final TextEditingController _diastolicController = TextEditingController();
   final TextEditingController _hrController = TextEditingController();
   final TextEditingController _rrController = TextEditingController();
   final TextEditingController _spo2Controller = TextEditingController();
   final TextEditingController _tempController = TextEditingController();
   final TextEditingController _doctorOrderController = TextEditingController();
+  final TextEditingController _drainNameController = TextEditingController();
+  final TextEditingController _drainNatureController = TextEditingController();
+  final TextEditingController _drainVolumeController = TextEditingController();
+  final TextEditingController _drainDurationController =
+      TextEditingController();
+  final TextEditingController _physicalExaminationController =
+      TextEditingController();
   final List<VitalReading> _vitalReadings = [];
+  final List<DrainRecord> _drains = [];
   final List<DoctorOrder> _doctorOrders = [];
+  DateTime? _admissionDate;
+  DateTime? _dischargeDate;
+  PatientOperationList? _selectedDoctorOrderOperationList;
+  bool _isEmergency = false;
+  int? _editingDrainIndex;
+  String? _selectedDrainDuration = '24 hours';
   DateTime _vitalDate = DateTime.now();
   VitalShift _vitalShift = DateTime.now().hour < 12
       ? VitalShift.morning
@@ -535,6 +779,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   String? _selectedImagingToAdd;
   late String _selectedDoctor;
   String _selectedConsciousLevel = _consciousLevelOptions.first;
+  String? _ageError;
   Uint8List? _selectedImageBytes;
   String? _selectedImageName;
   String? _photoPath;
@@ -549,13 +794,26 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     super.initState();
     _repository = widget.repository ?? SurgeryPatientRepository();
     final patient = widget.patient;
+    final ageParts = parsePatientAgeParts(patient.currentAge);
     _nameController = TextEditingController(text: patient.name);
+    _ageYearsController = TextEditingController(
+      text: ageParts?.years.toString() ?? '',
+    );
+    _ageMonthsController = TextEditingController(
+      text: ageParts?.months.toString() ?? '',
+    );
+    _ageDaysController = TextEditingController(
+      text: ageParts?.days.toString() ?? '',
+    );
     _residenceController = TextEditingController(text: patient.residence);
     _phoneController = TextEditingController(text: patient.phone);
     _fileNumberController = TextEditingController(text: patient.fileNumber);
     _roomNumberController = TextEditingController(text: patient.roomNumber);
     _diagnosisController = TextEditingController(text: patient.diagnosis);
     _selectedDiagnosis = patient.diagnosis;
+    _admissionDate = patient.admissionDate;
+    _dischargeDate = patient.dischargeDate;
+    _isEmergency = patient.isEmergency;
 
     _selectedDoctor = patient.doctor.isNotEmpty
         ? patient.doctor
@@ -569,6 +827,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _selectedSymptoms = List.of(patient.symptoms);
     _selectedPastHistory = List.of(patient.pastHistory);
     _selectedOperationHistory = List.of(patient.operationHistory);
+    _drains.addAll(patient.drains);
+    _physicalExaminationController.text = patient.physicalExamination;
     _restoreCustomOptions(_selectedSigns, _signOptions, _customSignOptions);
     _restoreCustomOptions(
       _selectedSymptoms,
@@ -592,6 +852,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         (order) => DoctorOrder(
           text: order.text,
           createdAt: order.createdAt,
+          operationList: order.operationList,
+          operationDate: order.operationDate,
           done: order.done,
         ),
       ),
@@ -723,6 +985,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   @override
   void dispose() {
     _nameController.dispose();
+    _ageYearsController.dispose();
+    _ageMonthsController.dispose();
+    _ageDaysController.dispose();
     _residenceController.dispose();
     _phoneController.dispose();
     _fileNumberController.dispose();
@@ -731,12 +996,18 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _lastOperativeDetailsController.dispose();
     _currentTreatmentController.dispose();
     _currentDoseController.dispose();
-    _bpController.dispose();
+    _systolicController.dispose();
+    _diastolicController.dispose();
     _hrController.dispose();
     _rrController.dispose();
     _spo2Controller.dispose();
     _tempController.dispose();
     _doctorOrderController.dispose();
+    _drainNameController.dispose();
+    _drainNatureController.dispose();
+    _drainVolumeController.dispose();
+    _drainDurationController.dispose();
+    _physicalExaminationController.dispose();
     for (final controller in _labResultControllers.values) {
       controller.dispose();
     }
@@ -744,6 +1015,94 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  void _addDrain() {
+    final name = _drainNameController.text.trim();
+    final nature = _drainNatureController.text.trim();
+    final volume = _drainVolumeController.text.trim();
+    final duration = switch (_selectedDrainDuration) {
+      '24 hours' => '24',
+      '12 hours' => '12',
+      'Manual' => _drainDurationController.text.trim(),
+      _ => '',
+    };
+    if (name.isEmpty || nature.isEmpty || volume.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أكمل اسم الـ drain والطبيعة والكمية')),
+      );
+      return;
+    }
+    if (_selectedDrainDuration == 'Manual' && duration.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أدخل مدة الـ drain يدويًا')),
+      );
+      return;
+    }
+
+    final drain = DrainRecord(
+      name: name,
+      nature: nature,
+      volume: volume,
+      duration: duration,
+    );
+    setState(() {
+      final index = _editingDrainIndex;
+      if (index == null) {
+        _drains.add(drain);
+      } else {
+        _drains[index] = drain;
+      }
+      _clearDrainFields();
+    });
+  }
+
+  void _editDrain(int index) {
+    final drain = _drains[index];
+    setState(() {
+      _editingDrainIndex = index;
+      _drainNameController.text = drain.name;
+      _drainNatureController.text = drain.nature;
+      _drainVolumeController.text = drain.volume;
+      if (drain.duration == '12' || drain.duration == '24') {
+        _selectedDrainDuration = '${drain.duration} hours';
+        _drainDurationController.clear();
+      } else if (drain.duration.isNotEmpty) {
+        _selectedDrainDuration = 'Manual';
+        _drainDurationController.text = drain.duration;
+      } else {
+        _selectedDrainDuration = null;
+        _drainDurationController.clear();
+      }
+    });
+  }
+
+  void _removeDrain(int index) {
+    setState(() {
+      _drains.removeAt(index);
+      final editingIndex = _editingDrainIndex;
+      if (editingIndex == index) {
+        _clearDrainFields();
+      } else if (editingIndex != null && editingIndex > index) {
+        _editingDrainIndex = editingIndex - 1;
+      }
+    });
+  }
+
+  void _clearDrainFields() {
+    _editingDrainIndex = null;
+    _drainNameController.clear();
+    _drainNatureController.clear();
+    _drainVolumeController.clear();
+    _drainDurationController.clear();
+    _selectedDrainDuration = '24 hours';
+  }
+
+  String _drainSummary(DrainRecord drain) {
+    final summary = '${drain.name} · ${drain.nature} · ${drain.volume} mL';
+    return drain.duration.isEmpty
+        ? summary
+        : '$summary · ${drain.duration} hours';
   }
 
   Future<void> _savePatient() async {
@@ -755,12 +1114,24 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       );
       return;
     }
+    final age = formatPatientAge(
+      years: _ageYearsController.text,
+      months: _ageMonthsController.text,
+      days: _ageDaysController.text,
+    );
+    if (age == null) {
+      setState(() {
+        _ageError = 'أدخل الأشهر من 0 إلى 11 والأيام من 0 إلى 30';
+      });
+      return;
+    }
+    if (!_validateBloodPressure()) return;
 
     // Keep values the user typed but did not add to the daily logs yet.
     if (VitalReading(
       date: _vitalDate,
       shift: _vitalShift,
-      bp: _bpController.text.trim(),
+      bp: _bloodPressure,
       hr: _hrController.text.trim(),
       rr: _rrController.text.trim(),
       spo2: _spo2Controller.text.trim(),
@@ -769,7 +1140,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     ).hasValues) {
       _addVitalReading();
     }
-    if (_doctorOrderController.text.trim().isNotEmpty) {
+    if (_doctorOrderController.text.trim().isNotEmpty ||
+        _selectedDoctorOrderOperationList != null) {
       _addDoctorOrder();
     }
 
@@ -788,6 +1160,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         final path = await _repository.uploadFile(
           bytes,
           imageNames[testName] ?? '$testName.jpg',
+          department: widget.department,
         );
         uploadedPaths.add(path);
         imagePaths[testName] = path;
@@ -806,6 +1179,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         photoPath = await _repository.uploadFile(
           _selectedImageBytes!,
           _selectedImageName ?? 'patient.jpg',
+          department: widget.department,
         );
         uploadedPaths.add(photoPath);
       }
@@ -835,6 +1209,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         id: widget.isNew ? null : widget.patient.id,
         department: widget.department,
         name: name,
+        age: age,
+        ageRecordedAt: age.isEmpty ? null : DateTime.now(),
         fileNumber: _fileNumberController.text.trim(),
         roomNumber: _roomNumberController.text.trim(),
         diagnosis: _selectedDiagnosis,
@@ -850,6 +1226,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         pastHistory: _selectedPastHistory,
         operationHistory: _selectedOperationHistory,
         vitalReadings: List.of(_vitalReadings),
+        drains: List.of(_drains),
+        physicalExamination: _physicalExaminationController.text.trim(),
         labs: labs,
         imaging: imaging,
         lastOperativeDetails: _lastOperativeDetailsController.text.trim(),
@@ -859,9 +1237,17 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
             : '${_selectedDrugEntry!.genericName} - ${_selectedDrugEntry!.strength}',
         currentDose: _currentDoseController.text.trim(),
         doctorOrders: List.of(_doctorOrders),
+        admissionDate: _admissionDate,
+        dischargeDate: _dischargeDate,
+        isEmergency: _isEmergency,
+        fieldAudit: widget.isNew ? const {} : widget.patient.fieldAudit,
       );
 
-      final saved = await _repository.savePatient(record);
+      final auditedRecord = record.withUpdatedFieldAudit(
+        previous: widget.isNew ? null : widget.patient,
+        updatedBy: currentPatientAuditActor(),
+      );
+      final saved = await _repository.savePatient(auditedRecord);
 
       // Files that were replaced or removed while editing are no longer used.
       final keptPaths = saved.filePaths.toSet();
@@ -1037,6 +1423,45 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     return '${date.year}/$month/$day';
   }
 
+  Future<void> _pickRecordDate({
+    required DateTime? current,
+    required ValueChanged<DateTime?> onChanged,
+  }) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: current ?? DateTime.now(),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null) return;
+    onChanged(DateTime(picked.year, picked.month, picked.day));
+  }
+
+  Widget _recordDateField({
+    required String label,
+    required DateTime? value,
+    required ValueChanged<DateTime?> onChanged,
+  }) {
+    return InkWell(
+      onTap: () => _pickRecordDate(current: value, onChanged: onChanged),
+      borderRadius: BorderRadius.circular(14),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          suffixIcon: value == null
+              ? const Icon(Icons.calendar_today_outlined)
+              : IconButton(
+                  tooltip: 'مسح التاريخ',
+                  onPressed: () => onChanged(null),
+                  icon: const Icon(Icons.close),
+                ),
+        ),
+        child: Text(value == null ? 'اختر التاريخ' : _formatDate(value)),
+      ),
+    );
+  }
+
   static String _formatTime(DateTime date) {
     final hour = date.hour.toString().padLeft(2, '0');
     final minute = date.minute.toString().padLeft(2, '0');
@@ -1057,7 +1482,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   }
 
   void _clearVitalInputs() {
-    _bpController.clear();
+    _systolicController.clear();
+    _diastolicController.clear();
     _hrController.clear();
     _rrController.clear();
     _spo2Controller.clear();
@@ -1065,11 +1491,32 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _selectedConsciousLevel = _consciousLevelOptions.first;
   }
 
+  String get _bloodPressure {
+    final systolic = _systolicController.text.trim();
+    final diastolic = _diastolicController.text.trim();
+    if (systolic.isEmpty) return diastolic;
+    if (diastolic.isEmpty) return systolic;
+    return '$systolic/$diastolic';
+  }
+
+  bool _validateBloodPressure() {
+    final systolic = _systolicController.text.trim();
+    final diastolic = _diastolicController.text.trim();
+    if (systolic.isEmpty == diastolic.isEmpty) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('أدخل الضغط الانقباضي والانبساطي معًا أو اتركهما فارغين'),
+      ),
+    );
+    return false;
+  }
+
   void _addVitalReading() {
+    if (!_validateBloodPressure()) return;
     final reading = VitalReading(
       date: DateTime(_vitalDate.year, _vitalDate.month, _vitalDate.day),
       shift: _vitalShift,
-      bp: _bpController.text.trim(),
+      bp: _bloodPressure,
       hr: _hrController.text.trim(),
       rr: _rrController.text.trim(),
       spo2: _spo2Controller.text.trim(),
@@ -1112,7 +1559,11 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       _vitalReadings.remove(reading);
       _vitalDate = reading.date;
       _vitalShift = reading.shift;
-      _bpController.text = reading.bp;
+      final pressureParts = reading.bp.split('/');
+      _systolicController.text = pressureParts.first.trim();
+      _diastolicController.text = pressureParts.length > 1
+          ? pressureParts[1].trim()
+          : '';
       _hrController.text = reading.hr;
       _rrController.text = reading.rr;
       _spo2Controller.text = reading.spo2;
@@ -1128,15 +1579,30 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   }
 
   void _addDoctorOrder() {
-    final text = _doctorOrderController.text.trim();
-    if (text.isEmpty) return;
+    final selectedList = _selectedDoctorOrderOperationList;
+    final typedText = _doctorOrderController.text.trim();
+    if (typedText.isEmpty && selectedList == null) return;
+    final text = typedText.isNotEmpty
+        ? typedText
+        : 'إدخال إلى ${selectedList!.label}';
+    final now = DateTime.now();
 
     setState(() {
       _doctorOrders.insert(
         0,
-        DoctorOrder(text: text, createdAt: DateTime.now()),
+        DoctorOrder(
+          text: text,
+          createdAt: now,
+          operationList: selectedList,
+          operationDate: selectedList == null
+              ? null
+              : selectedList == PatientOperationList.tomorrow
+              ? DateTime(now.year, now.month, now.day + 1)
+              : DateTime(now.year, now.month, now.day),
+        ),
       );
       _doctorOrderController.clear();
+      _selectedDoctorOrderOperationList = null;
     });
   }
 
@@ -1553,6 +2019,38 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                 ),
                 const SizedBox(height: 12),
                 Row(
+                  children: [
+                    Expanded(
+                      child: _recordDateField(
+                        label: 'تاريخ الدخول',
+                        value: _admissionDate,
+                        onChanged: (value) => setState(() {
+                          _admissionDate = value;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _recordDateField(
+                        label: 'تاريخ الخروج',
+                        value: _dischargeDate,
+                        onChanged: (value) => setState(() {
+                          _dischargeDate = value;
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('حالة طوارئ'),
+                  value: _isEmergency,
+                  onChanged: (value) => setState(() {
+                    _isEmergency = value;
+                  }),
+                ),
+                const SizedBox(height: 12),
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
@@ -1587,6 +2085,74 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                const Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'العمر (اختياري)',
+                    style: TextStyle(
+                      color: Color(0xFF5B6B7B),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _PatientDetailsField(
+                        controller: _ageYearsController,
+                        label: 'سنوات',
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(3),
+                        ],
+                        fallbackDirection: TextDirection.ltr,
+                        onChanged: (_) => setState(() => _ageError = null),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _PatientDetailsField(
+                        controller: _ageMonthsController,
+                        label: 'أشهر',
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(2),
+                        ],
+                        fallbackDirection: TextDirection.ltr,
+                        onChanged: (_) => setState(() => _ageError = null),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _PatientDetailsField(
+                        controller: _ageDaysController,
+                        label: 'أيام',
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(2),
+                        ],
+                        fallbackDirection: TextDirection.ltr,
+                        onChanged: (_) => setState(() => _ageError = null),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_ageError != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _ageError!,
+                    style: const TextStyle(
+                      color: Color(0xFFB91C1C),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -1719,30 +2285,60 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                 const SizedBox(height: 10),
                 Directionality(
                   textDirection: TextDirection.ltr,
-                  child: Row(
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: _PatientDetailsField(
-                          controller: _bpController,
-                          label: 'BP =',
-                          fallbackDirection: TextDirection.ltr,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _PatientDetailsField(
+                              controller: _systolicController,
+                              label: 'الانقباضي',
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              fallbackDirection: TextDirection.ltr,
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Text(
+                              '/',
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                          Expanded(
+                            child: _PatientDetailsField(
+                              controller: _diastolicController,
+                              label: 'الانبساطي',
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              fallbackDirection: TextDirection.ltr,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _PatientDetailsField(
-                          controller: _hrController,
-                          label: 'HR',
-                          fallbackDirection: TextDirection.ltr,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _PatientDetailsField(
-                          controller: _rrController,
-                          label: 'RR',
-                          fallbackDirection: TextDirection.ltr,
-                        ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _PatientDetailsField(
+                              controller: _hrController,
+                              label: 'HR',
+                              fallbackDirection: TextDirection.ltr,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _PatientDetailsField(
+                              controller: _rrController,
+                              label: 'RR',
+                              fallbackDirection: TextDirection.ltr,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1819,6 +2415,160 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                       },
                     ),
                 ],
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F9FF),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFBAE6FD)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'drains',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF16324F),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _PatientDetailsField(
+                        controller: _drainNameController,
+                        label: 'Name of drain',
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _PatientDetailsField(
+                              controller: _drainNatureController,
+                              label: 'Nature',
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _PatientDetailsField(
+                              controller: _drainVolumeController,
+                              label: 'Volume (mL)',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              fallbackDirection: TextDirection.ltr,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _PatientDropdownField(
+                        label: 'Duration',
+                        value: _selectedDrainDuration,
+                        options: const ['24 hours', '12 hours', 'Manual'],
+                        onChanged: (value) => setState(() {
+                          _selectedDrainDuration = value;
+                          if (value != 'Manual') {
+                            _drainDurationController.clear();
+                          }
+                        }),
+                      ),
+                      if (_selectedDrainDuration == 'Manual') ...[
+                        const SizedBox(height: 10),
+                        _PatientDetailsField(
+                          controller: _drainDurationController,
+                          label: 'Duration (hours)',
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          fallbackDirection: TextDirection.ltr,
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: _addDrain,
+                        icon: Icon(
+                          _editingDrainIndex == null ? Icons.add : Icons.save,
+                        ),
+                        label: Text(
+                          _editingDrainIndex == null
+                              ? 'إضافة drain'
+                              : 'حفظ تعديل drain',
+                        ),
+                      ),
+                      if (_drains.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        for (var index = 0; index < _drains.length; index++)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: const Color(0xFFBAE6FD),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Directionality(
+                                    textDirection: TextDirection.ltr,
+                                    child: Text(
+                                      _drainSummary(_drains[index]),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'تعديل',
+                                  onPressed: () => _editDrain(index),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'حذف',
+                                  onPressed: () => _removeDrain(index),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFFED7AA)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Physical examination',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF16324F),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _PatientDetailsField(
+                        controller: _physicalExaminationController,
+                        label: 'Examination details',
+                        keyboardType: TextInputType.multiline,
+                        maxLines: 5,
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 18),
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -2420,6 +3170,33 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<PatientOperationList>(
+                        initialValue: _selectedDoctorOrderOperationList,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'إضافة إلى قائمة العمليات',
+                          border: OutlineInputBorder(),
+                        ),
+                        hint: const Text('بدون قائمة عمليات'),
+                        items: [
+                          for (final list in PatientOperationList.values)
+                            DropdownMenuItem(
+                              value: list,
+                              child: Text(list.label),
+                            ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          _selectedDoctorOrderOperationList = value;
+                        }),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'قائمة باكر لموعد الغد، والمسائية لموعد اليوم.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: const Color(0xFF5B6B7B),
+                        ),
+                      ),
                       for (final order in _doctorOrders)
                         Container(
                           margin: const EdgeInsets.only(top: 10),
@@ -2465,6 +3242,15 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                             color: const Color(0xFF6B7B8C),
                                           ),
                                     ),
+                                    if (order.operationList != null)
+                                      Text(
+                                        '${order.operationList!.label} · ${_formatDate(order.operationDate ?? order.createdAt)}',
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: const Color(0xFF1E6FD9),
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -2524,13 +3310,19 @@ class _PatientDetailsField extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
+  final ValueChanged<String>? onChanged;
   final TextDirection fallbackDirection;
+  final int maxLines;
 
   const _PatientDetailsField({
     required this.controller,
     required this.label,
     this.keyboardType,
+    this.inputFormatters,
+    this.onChanged,
     this.fallbackDirection = TextDirection.rtl,
+    this.maxLines = 1,
   });
 
   TextDirection _resolveTextDirection(String text) {
@@ -2568,6 +3360,9 @@ class _PatientDetailsField extends StatelessWidget {
         return TextField(
           controller: controller,
           keyboardType: keyboardType,
+          inputFormatters: inputFormatters,
+          onChanged: onChanged,
+          maxLines: maxLines,
           textDirection: textDirection,
           textAlign: textDirection == TextDirection.rtl
               ? TextAlign.right

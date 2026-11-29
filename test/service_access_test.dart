@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/main.dart';
+import 'package:hospmaster/parameters/medical_formulas_page.dart';
+import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
 
 ServiceAccessEntry entry(
   String service,
@@ -45,6 +47,37 @@ void main() {
 
       expect(access.approved, {HospService.pediatricSurgery});
     });
+
+    test(
+      'custom surgery departments are available as independent services',
+      () {
+        final service = HospService.customDepartment(
+          id: 'department-id',
+          name: 'جراحة تجريبية',
+        );
+        final access = ServiceAccess.forUser(
+          [
+            ServiceAccessEntry(
+              id: 'custom-service',
+              email: 'doc@example.com',
+              service: service,
+              status: AccessStatus.approved,
+            ),
+          ],
+          isAdmin: false,
+          userId: 'u1',
+          email: 'doc@example.com',
+          availableServices: [...HospService.values, service],
+        );
+
+        expect(access.approved, {service});
+        expect(access.availableServices, contains(service));
+        expect(
+          HospService.fromKey(service.key, additionalServices: [service]),
+          service,
+        );
+      },
+    );
 
     test('pending or rejected rows give no access; admins get everything', () {
       final entries = [
@@ -112,13 +145,17 @@ void main() {
 
   testWidgets('dashboard shows only the approved services', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: HospitalDashboard(services: {HospService.oncologySurgery}),
+      MaterialApp(
+        home: HospitalDashboard(
+          services: <HospService>{HospService.oncologySurgery},
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('إدارة العيادات'), findsNothing);
+    expect(find.text('العيادات'), findsNothing);
+    expect(find.text('المعايير الطبية'), findsNothing);
 
     await tester.tap(find.text('إدارة المستشفيات'));
     await tester.pumpAndSettle();
@@ -131,5 +168,83 @@ void main() {
 
     expect(find.text('جراحة الأورام'), findsOneWidget);
     expect(find.text('الجراحة العامة'), findsNothing);
+  });
+
+  testWidgets('dashboard and medical formulas stay Arabic without selectors', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: HospitalDashboard()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('أهلاً دكتور'), findsOneWidget);
+    expect(find.byType(DropdownButton<String>), findsNothing);
+    expect(find.text('Admin'), findsNothing);
+    expect(find.text('English'), findsNothing);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: MedicalFormulasPage(isArabic: true)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Switch), findsNothing);
+    expect(find.text('English'), findsNothing);
+  });
+
+  testWidgets('oncology department opens the shared patient sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HospitalDashboard(
+          isGuest: true,
+          services: <HospService>{HospService.oncologySurgery},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('إدارة المستشفيات'));
+    await tester.tap(find.text('إدارة المستشفيات'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('إدارة الأقسام'));
+    await tester.tap(find.text('إدارة الأقسام').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('جراحة الأورام'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PatientFollowUpSheetPage), findsOneWidget);
+    expect(find.text('قوائم جراحة الأورام'), findsOneWidget);
+  });
+
+  testWidgets('a custom department can be added and opens the shared sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: HospitalDashboard(isGuest: true)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('إدارة المستشفيات'));
+    await tester.tap(find.text('إدارة المستشفيات'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('إدارة الأقسام'));
+    await tester.tap(find.text('إدارة الأقسام').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('إضافة قسم'));
+    await tester.tap(find.text('إضافة قسم'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'اسم القسم'),
+      'جراحة تجريبية',
+    );
+    await tester.tap(find.text('إضافة').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('جراحة تجريبية').last);
+    await tester.tap(find.text('جراحة تجريبية').last);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PatientFollowUpSheetPage), findsOneWidget);
+    expect(find.text('قوائم جراحة تجريبية'), findsOneWidget);
   });
 }

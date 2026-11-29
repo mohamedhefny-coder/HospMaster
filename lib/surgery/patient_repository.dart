@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'patient_record.dart';
+import 'supabase_config.dart';
 
 /// Turns Supabase errors into a short Arabic message the user can act on.
 String describeSupabaseError(Object error) {
@@ -11,6 +12,10 @@ String describeSupabaseError(Object error) {
   if (text.contains('PGRST205') || text.contains('surgery_patients')) {
     return 'جدول surgery_patients غير موجود في Supabase. شغّل ملف '
         'supabase/migrations/20261025_surgery_patients.sql في SQL Editor ثم أعد المحاولة.';
+  }
+  if (text.contains('surgery_departments')) {
+    return 'جدول surgery_departments غير موجود. شغّل ملف '
+        'supabase/migrations/20261129_surgery_departments.sql ثم أعد المحاولة.';
   }
   if (text.contains('Bucket not found') ||
       text.contains('surgery_patient_files')) {
@@ -22,6 +27,20 @@ String describeSupabaseError(Object error) {
         'الخاص بالمرضى لإنشاء السياسات المطلوبة.';
   }
   return text;
+}
+
+String currentPatientAuditActor() {
+  if (!SurgerySupabaseConfig.isConfigured) return 'ضيف';
+  final user = Supabase.instance.client.auth.currentUser;
+  if (user == null) return 'ضيف';
+
+  for (final key in ['doctor_name', 'full_name', 'name']) {
+    final value = user.userMetadata?[key];
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+  }
+  final email = user.email?.trim();
+  if (email != null && email.isNotEmpty) return email;
+  return user.id;
 }
 
 class SurgeryPatientRepository {
@@ -89,7 +108,11 @@ class SurgeryPatientRepository {
     await removeFiles(patient.filePaths);
   }
 
-  Future<String> uploadFile(Uint8List bytes, String fileName) async {
+  Future<String> uploadFile(
+    Uint8List bytes,
+    String fileName, {
+    String department = 'general',
+  }) async {
     final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final extension = safeName.contains('.')
         ? safeName.split('.').last.toLowerCase()
@@ -100,7 +123,12 @@ class SurgeryPatientRepository {
       'gif' => 'image/gif',
       _ => 'image/jpeg',
     };
-    final path = 'patients/${DateTime.now().microsecondsSinceEpoch}_$safeName';
+    final safeDepartment = department.replaceAll(
+      RegExp(r'[^A-Za-z0-9_-]'),
+      '_',
+    );
+    final path =
+        'patients/$safeDepartment/${DateTime.now().microsecondsSinceEpoch}_$safeName';
 
     await _client.storage
         .from(_bucketName)
@@ -175,8 +203,12 @@ class DemoSurgeryPatientRepository extends SurgeryPatientRepository {
   }
 
   @override
-  Future<String> uploadFile(Uint8List bytes, String fileName) async {
-    final path = 'demo/${_nextId++}_$fileName';
+  Future<String> uploadFile(
+    Uint8List bytes,
+    String fileName, {
+    String department = 'general',
+  }) async {
+    final path = 'demo/$department/${_nextId++}_$fileName';
     _files[path] = bytes;
     return path;
   }

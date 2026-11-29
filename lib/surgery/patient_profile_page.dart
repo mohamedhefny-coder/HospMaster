@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:hospmaster/auth/account_button.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'patient_follow_up_sheet_page.dart';
 import 'patient_repository.dart';
@@ -10,6 +11,16 @@ const Color _ink = Color(0xFF16324F);
 const Color _muted = Color(0xFF5B6B7B);
 const Color _line = Color(0xFFD9E1EA);
 const Color _canvas = Color(0xFFF4F7FC);
+const Color _complaintBackground = Color(0xFFFFF1F2);
+const Color _historyBackground = Color(0xFFF3F0FF);
+const Color _vitalsBackground = Color(0xFFEFF6FF);
+const Color _drainsBackground = Color(0xFFF0F9FF);
+const Color _labsBackground = Color(0xFFECFDF5);
+const Color _imagingBackground = Color(0xFFECFEFF);
+const Color _operativeBackground = Color(0xFFFFF7E6);
+const Color _physicalExaminationBackground = Color(0xFFFFF7ED);
+const Color _treatmentBackground = Color(0xFFFFF0F6);
+const Color _ordersBackground = Color(0xFFF0FDFA);
 
 /// Read-only profile that shows everything stored for a patient.
 class PatientProfilePage extends StatefulWidget {
@@ -38,6 +49,54 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
   void _loadPhoto() {
     final path = _patient.photoPath;
     _photoFuture = path == null ? null : _repository.downloadFile(path);
+  }
+
+  Future<void> _callPatient(String phone) async {
+    final numbers = phone
+        .split(RegExp(r'[,;\n]+'))
+        .map((number) => number.replaceAll(RegExp(r'[\s-]'), '').trim())
+        .where((number) => number.isNotEmpty)
+        .toList(growable: false);
+    if (numbers.isEmpty) return;
+
+    final number = numbers.length == 1
+        ? numbers.first
+        : await showDialog<String>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('اختر رقم الاتصال'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: numbers
+                    .map(
+                      (number) => ListTile(
+                        leading: const Icon(Icons.phone_outlined),
+                        title: Text(number, textDirection: TextDirection.ltr),
+                        onTap: () => Navigator.of(dialogContext).pop(number),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          );
+    if (number == null || !mounted) return;
+
+    try {
+      final launched = await launchUrl(
+        Uri(scheme: 'tel', path: number),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('تعذر فتح تطبيق الاتصال')));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('تعذر فتح تطبيق الاتصال: $error')));
+    }
   }
 
   Future<void> _edit() async {
@@ -110,13 +169,21 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
         DoctorOrder(
           text: previous.doctorOrders[i].text,
           createdAt: previous.doctorOrders[i].createdAt,
+          operationList: previous.doctorOrders[i].operationList,
+          operationDate: previous.doctorOrders[i].operationDate,
           done: i == index ? done : previous.doctorOrders[i].done,
         ),
     ];
-    setState(() => _patient = previous.copyWith(doctorOrders: orders));
+    final updated = previous.copyWith(doctorOrders: orders);
+    setState(() => _patient = updated);
 
     try {
-      final saved = await _repository.savePatient(_patient);
+      final saved = await _repository.savePatient(
+        updated.withUpdatedFieldAudit(
+          previous: previous,
+          updatedBy: currentPatientAuditActor(),
+        ),
+      );
       if (!mounted) return;
       setState(() => _patient = saved);
     } catch (error) {
@@ -208,22 +275,26 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
               children: [
                 _buildHeader(patient, accent),
-                _buildClinicalSnapshot(patient, accent),
-                _buildBasicInfo(patient, accent),
                 _buildComplaint(patient, accent),
                 _buildHistory(patient, accent),
                 _buildVitals(patient, accent),
+                _buildDrains(patient, accent),
+                _buildPhysicalExamination(patient, accent),
                 _buildTests(
                   title: 'التحاليل المعملية',
                   icon: Icons.biotech_outlined,
                   tests: patient.labs,
                   accent: accent,
+                  backgroundColor: _labsBackground,
+                  audit: patient.fieldAudit['labs'],
                 ),
                 _buildTests(
                   title: 'الأشعة والفحوصات',
                   icon: Icons.medical_information_outlined,
                   tests: patient.imaging,
                   accent: accent,
+                  backgroundColor: _imagingBackground,
+                  audit: patient.fieldAudit['imaging'],
                 ),
                 _buildOperative(patient, accent),
                 _buildTreatment(patient, accent),
@@ -238,10 +309,20 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
 
   Widget _buildHeader(PatientRecord patient, Color accent) {
     final photoFuture = _photoFuture;
+    final hasBasicData =
+        patient.fileNumber.isNotEmpty ||
+        patient.roomNumber.isNotEmpty ||
+        (patient.statusLabel.isNotEmpty && patient.statusLabel != 'جديد') ||
+        patient.diagnosis.isNotEmpty ||
+        patient.doctor.isNotEmpty ||
+        patient.residence.isNotEmpty ||
+        patient.phone.isNotEmpty ||
+        patient.admissionDate != null ||
+        patient.dischargeDate != null;
 
     Widget avatar(Widget child) => Container(
-      width: 84,
-      height: 84,
+      width: 68,
+      height: 68,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: Colors.white.withValues(alpha: 0.2),
@@ -251,10 +332,10 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
       child: child,
     );
 
-    const fallbackAvatar = Icon(Icons.person, color: Colors.white, size: 44);
+    const fallbackAvatar = Icon(Icons.person, color: Colors.white, size: 36);
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
@@ -273,195 +354,286 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
           ),
         ],
       ),
-      child: Stack(
-        children: [
-          PositionedDirectional(
-            top: -60,
-            end: -42,
-            child: Icon(
-              Icons.health_and_safety_outlined,
-              size: 180,
-              color: Colors.white.withValues(alpha: 0.08),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'PATIENT OVERVIEW',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.75),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  avatar(
-                    photoFuture == null
-                        ? fallbackAvatar
-                        : FutureBuilder<Uint8List>(
-                            future: photoFuture,
-                            builder: (context, snapshot) {
-                              if (snapshot.hasData) {
-                                return Image.memory(
-                                  snapshot.data!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => fallbackAvatar,
-                                );
-                              }
-                              return fallbackAvatar;
-                            },
-                          ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          patient.name,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 23,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          SurgeryDepartment.label(patient.department),
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  if (patient.fileNumber.isNotEmpty)
-                    _HeaderChip(
-                      icon: Icons.folder_open_outlined,
-                      label: 'ملف ${patient.fileNumber}',
-                    ),
-                  if (patient.roomNumber.isNotEmpty)
-                    _HeaderChip(
-                      icon: Icons.bed_outlined,
-                      label: 'غرفة ${patient.roomNumber}',
-                    ),
-                  if (patient.statusLabel.isNotEmpty)
-                    _HeaderChip(
-                      icon: Icons.flag_outlined,
-                      label: patient.statusLabel,
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildClinicalSnapshot(PatientRecord patient, Color accent) {
-    final completedOrders = patient.doctorOrders
-        .where((order) => order.done)
-        .length;
-    final latestVital = patient.vitalReadings.isEmpty
-        ? null
-        : patient.vitalReadings.reduce(
-            (latest, reading) =>
-                reading.date.isAfter(latest.date) ? reading : latest,
-          );
-
-    return Container(
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x100D2742),
-            blurRadius: 16,
-            offset: Offset(0, 7),
-          ),
-        ],
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'ملخص الحالة',
-            style: TextStyle(
-              color: _ink,
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(
-                child: _SnapshotMetric(
-                  icon: Icons.monitor_heart_outlined,
-                  label: 'آخر قراءة',
-                  value: latestVital == null
-                      ? 'غير مسجلة'
-                      : formatPatientDate(latestVital.date),
-                  accent: accent,
-                ),
+              avatar(
+                photoFuture == null
+                    ? fallbackAvatar
+                    : FutureBuilder<Uint8List>(
+                        future: photoFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.hasData) {
+                            return Image.memory(
+                              snapshot.data!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => fallbackAvatar,
+                            );
+                          }
+                          return fallbackAvatar;
+                        },
+                      ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
-                child: _SnapshotMetric(
-                  icon: Icons.assignment_turned_in_outlined,
-                  label: 'أوامر منفذة',
-                  value: '$completedOrders / ${patient.doctorOrders.length}',
-                  accent: const Color(0xFF17866B),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _SnapshotMetric(
-                  icon: Icons.science_outlined,
-                  label: 'الفحوصات',
-                  value: '${patient.labs.length + patient.imaging.length}',
-                  accent: const Color(0xFF8060C8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            patient.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        _PatientFieldAuditMarker(
+                          label: 'اسم المريض',
+                          audit: patient.fieldAudit['name'],
+                          color: Colors.white,
+                        ),
+                      ],
+                    ),
+                    if (patient.currentAge.isNotEmpty)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              patient.currentAge,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.88),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          _PatientFieldAuditMarker(
+                            label: 'العمر',
+                            audit: patient.fieldAudit['age'],
+                            color: Colors.white,
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 4),
+                  ],
                 ),
               ),
             ],
           ),
+          if (hasBasicData) ...[
+            const SizedBox(height: 14),
+            Container(height: 1, color: Colors.white.withValues(alpha: 0.24)),
+            const SizedBox(height: 12),
+            const Text(
+              'البيانات الأساسية',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cellWidth = (constraints.maxWidth - 8) / 2;
+                final roomFilePhoneFields = <Widget>[
+                  if (patient.roomNumber.isNotEmpty)
+                    _headerInfo(
+                      label: 'الغرفة',
+                      value: patient.roomNumber,
+                      icon: Icons.bed_outlined,
+                      audit: patient.fieldAudit['room_number'],
+                    ),
+                  if (patient.fileNumber.isNotEmpty)
+                    _headerInfo(
+                      label: 'رقم الملف',
+                      value: patient.fileNumber,
+                      icon: Icons.folder_open_outlined,
+                      audit: patient.fieldAudit['file_number'],
+                    ),
+                  if (patient.phone.isNotEmpty)
+                    SizedBox(
+                      height: 48,
+                      child: Center(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'الاتصال بالمريض',
+                              onPressed: () => _callPatient(patient.phone),
+                              icon: const Icon(Icons.call_outlined),
+                              color: Colors.white,
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.white.withValues(
+                                  alpha: 0.14,
+                                ),
+                              ),
+                            ),
+                            _PatientFieldAuditMarker(
+                              label: 'رقم الهاتف',
+                              audit: patient.fieldAudit['phone'],
+                              color: Colors.white,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ];
+                final fields = <Widget>[
+                  if (patient.diagnosis.isNotEmpty)
+                    SizedBox(
+                      width: constraints.maxWidth,
+                      child: _headerInfo(
+                        label: 'التشخيص',
+                        value: patient.diagnosis,
+                        icon: Icons.medical_information_outlined,
+                        audit: patient.fieldAudit['diagnosis'],
+                      ),
+                    ),
+                  if (roomFilePhoneFields.isNotEmpty)
+                    SizedBox(
+                      width: constraints.maxWidth,
+                      child: Row(
+                        children: [
+                          for (
+                            var index = 0;
+                            index < roomFilePhoneFields.length;
+                            index++
+                          ) ...[
+                            if (index > 0) const SizedBox(width: 6),
+                            Expanded(child: roomFilePhoneFields[index]),
+                          ],
+                        ],
+                      ),
+                    ),
+                  if (patient.statusLabel.isNotEmpty &&
+                      patient.statusLabel != 'جديد')
+                    SizedBox(
+                      width: cellWidth,
+                      child: _headerInfo(
+                        label: 'الحالة',
+                        value: patient.statusLabel,
+                        icon: Icons.flag_outlined,
+                        audit: patient.fieldAudit['status_label'],
+                      ),
+                    ),
+                  if (patient.doctor.isNotEmpty)
+                    SizedBox(
+                      width: cellWidth,
+                      child: _headerInfo(
+                        label: 'الطبيب المعالج',
+                        value: patient.doctor,
+                        icon: Icons.medical_services_outlined,
+                        audit: patient.fieldAudit['doctor'],
+                      ),
+                    ),
+                  if (patient.residence.isNotEmpty)
+                    SizedBox(
+                      width: cellWidth,
+                      child: _headerInfo(
+                        label: 'محل الإقامة',
+                        value: patient.residence,
+                        icon: Icons.home_outlined,
+                        audit: patient.fieldAudit['residence'],
+                      ),
+                    ),
+                  if (patient.admissionDate != null)
+                    SizedBox(
+                      width: cellWidth,
+                      child: _headerInfo(
+                        label: 'تاريخ الدخول',
+                        value: formatPatientDate(patient.admissionDate!),
+                        icon: Icons.login_outlined,
+                        audit: patient.fieldAudit['admission_date'],
+                      ),
+                    ),
+                  if (patient.dischargeDate != null)
+                    SizedBox(
+                      width: cellWidth,
+                      child: _headerInfo(
+                        label: 'تاريخ الخروج',
+                        value: formatPatientDate(patient.dischargeDate!),
+                        icon: Icons.logout_outlined,
+                        audit: patient.fieldAudit['discharge_date'],
+                      ),
+                    ),
+                ];
+                return Wrap(spacing: 8, runSpacing: 8, children: fields);
+              },
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildBasicInfo(PatientRecord patient, Color accent) {
-    return _SectionCard(
-      icon: Icons.badge_outlined,
-      title: 'البيانات الأساسية',
-      accent: accent,
-      child: Column(
+  Widget _headerInfo({
+    required String label,
+    required String value,
+    required IconData icon,
+    required PatientFieldAudit? audit,
+    bool ltr = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _InfoRow(label: 'التشخيص', value: patient.diagnosis),
-          _InfoRow(label: 'الطبيب المعالج', value: patient.doctor),
-          _InfoRow(label: 'محل الإقامة', value: patient.residence),
-          _InfoRow(label: 'رقم الهاتف', value: patient.phone, ltr: true),
-          if (patient.createdAt != null)
-            _InfoRow(
-              label: 'تاريخ التسجيل',
-              value: formatPatientDate(patient.createdAt!.toLocal()),
+          Icon(icon, size: 17, color: Colors.white.withValues(alpha: 0.9)),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.78),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        value,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: ltr
+                            ? TextDirection.ltr
+                            : TextDirection.rtl,
+                        textAlign: ltr ? TextAlign.right : TextAlign.start,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    _PatientFieldAuditMarker(
+                      label: label,
+                      audit: audit,
+                      color: Colors.white,
+                    ),
+                  ],
+                ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -472,15 +644,27 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
       icon: Icons.sick_outlined,
       title: 'Complaint',
       accent: accent,
+      backgroundColor: _complaintBackground,
+      compact: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _LabeledChips(label: 'Signs', values: patient.signs, accent: accent),
-          const SizedBox(height: 12),
+          _LabeledChips(
+            label: 'Signs',
+            values: patient.signs,
+            accent: accent,
+            audit: patient.fieldAudit['signs'],
+          ),
+          Divider(
+            height: 9,
+            thickness: 1,
+            color: accent.withValues(alpha: 0.16),
+          ),
           _LabeledChips(
             label: 'Symptoms',
             values: patient.symptoms,
             accent: accent,
+            audit: patient.fieldAudit['symptoms'],
           ),
         ],
       ),
@@ -492,6 +676,8 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
       icon: Icons.history_edu_outlined,
       title: 'History',
       accent: accent,
+      backgroundColor: _historyBackground,
+      compact: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -499,12 +685,18 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
             label: 'Past history',
             values: patient.pastHistory,
             accent: accent,
+            audit: patient.fieldAudit['past_history'],
           ),
-          const SizedBox(height: 12),
+          Divider(
+            height: 9,
+            thickness: 1,
+            color: accent.withValues(alpha: 0.16),
+          ),
           _LabeledChips(
             label: 'Operation history',
             values: patient.operationHistory,
             accent: accent,
+            audit: patient.fieldAudit['operation_history'],
           ),
         ],
       ),
@@ -521,53 +713,46 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
       );
       byDate.putIfAbsent(day, () => {})[reading.shift] = reading;
     }
-    final days = byDate.keys.toList()..sort((a, b) => b.compareTo(a));
+    final days = byDate.keys.toList()..sort((a, b) => a.compareTo(b));
 
     return _SectionCard(
       icon: Icons.monitor_heart_outlined,
       title: 'Vital signs',
       accent: accent,
+      backgroundColor: _vitalsBackground,
+      trailing: _PatientFieldAuditMarker(
+        label: 'العلامات الحيوية',
+        audit: patient.fieldAudit['vital_readings'],
+      ),
       child: days.isEmpty
           ? const _EmptyHint()
           : Column(
               children: [
-                for (final day in days)
+                if (patient.ageInMonths == null)
                   Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(12),
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FBFF),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: _line),
+                      color: const Color(0xFFFFF7E6),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.calendar_today_outlined,
-                              size: 16,
-                              color: accent,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              formatPatientDate(day),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: _ink,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        for (final shift in VitalShift.values)
-                          _VitalShiftRow(
-                            shift: shift,
-                            reading: byDate[day]![shift],
-                          ),
-                      ],
+                    child: const Text(
+                      'أدخل عمر المريض لتحديد المجال المرجعي للضغط والنبض والتنفس.',
+                      style: TextStyle(color: _ink, fontSize: 12),
                     ),
+                  ),
+                for (var index = 0; index < days.length; index++)
+                  _VitalsDayCard(
+                    day: days[index],
+                    readings: byDate[days[index]]!,
+                    previousReadings: index > 0
+                        ? byDate[days[index - 1]]
+                        : null,
+                    ageInMonths: patient.ageInMonths,
+                    fieldAudit: patient.fieldAudit,
+                    accent: accent,
+                    initiallyExpanded: index == days.length - 1,
                   ),
               ],
             ),
@@ -579,11 +764,15 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
     required IconData icon,
     required List<PatientTest> tests,
     required Color accent,
+    required Color backgroundColor,
+    required PatientFieldAudit? audit,
   }) {
     return _SectionCard(
       icon: icon,
       title: title,
       accent: accent,
+      backgroundColor: backgroundColor,
+      trailing: _PatientFieldAuditMarker(label: title, audit: audit),
       child: tests.isEmpty
           ? const _EmptyHint()
           : Column(
@@ -601,12 +790,22 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          test.name,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: _ink,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                test.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: _ink,
+                                ),
+                              ),
+                            ),
+                            _PatientFieldAuditMarker(
+                              label: test.name,
+                              audit: audit,
+                            ),
+                          ],
                         ),
                         if (test.result.isNotEmpty) ...[
                           const SizedBox(height: 4),
@@ -633,11 +832,80 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
     );
   }
 
+  Widget _buildDrains(PatientRecord patient, Color accent) {
+    return _SectionCard(
+      icon: Icons.water_drop_outlined,
+      title: 'Drains',
+      accent: accent,
+      backgroundColor: _drainsBackground,
+      trailing: _PatientFieldAuditMarker(
+        label: 'Drains',
+        audit: patient.fieldAudit['drains'],
+      ),
+      child: patient.drains.isEmpty
+          ? const _EmptyHint()
+          : Column(
+              children: [
+                for (final drain in patient.drains)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: _line),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              '${drain.name} · ${drain.nature} · ${drain.volume} mL'
+                              '${drain.duration.isEmpty ? '' : ' · ${drain.duration} hours'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        _PatientFieldAuditMarker(
+                          label: 'Drain: ${drain.name}',
+                          audit: patient.fieldAudit['drains'],
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildPhysicalExamination(PatientRecord patient, Color accent) {
+    final details = patient.physicalExamination.trim();
+    return _SectionCard(
+      icon: Icons.medical_information_outlined,
+      title: 'Physical examination',
+      accent: accent,
+      backgroundColor: _physicalExaminationBackground,
+      trailing: _PatientFieldAuditMarker(
+        label: 'الفحص السريري',
+        audit: patient.fieldAudit['physical_examination'],
+      ),
+      child: details.isEmpty ? const _EmptyHint() : Text(details),
+    );
+  }
+
   Widget _buildOperative(PatientRecord patient, Color accent) {
     return _SectionCard(
       icon: Icons.content_cut_outlined,
       title: 'Last operative details',
       accent: accent,
+      backgroundColor: _operativeBackground,
+      trailing: _PatientFieldAuditMarker(
+        label: 'تفاصيل آخر عملية',
+        audit: patient.fieldAudit['last_operative_details'],
+      ),
       child: patient.lastOperativeDetails.isEmpty
           ? const _EmptyHint()
           : Text(patient.lastOperativeDetails),
@@ -651,16 +919,26 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
       icon: Icons.medication_outlined,
       title: 'العلاج الحالي',
       accent: accent,
+      backgroundColor: _treatmentBackground,
       child: !hasTreatment && patient.currentDose.isEmpty
           ? const _EmptyHint()
           : Column(
               children: [
-                _InfoRow(label: 'الدواء', value: patient.currentTreatment),
+                _InfoRow(
+                  label: 'الدواء',
+                  value: patient.currentTreatment,
+                  audit: patient.fieldAudit['current_treatment'],
+                ),
                 _InfoRow(
                   label: 'التفاصيل',
                   value: patient.currentTreatmentDetail,
+                  audit: patient.fieldAudit['current_treatment_detail'],
                 ),
-                _InfoRow(label: 'الجرعة', value: patient.currentDose),
+                _InfoRow(
+                  label: 'الجرعة',
+                  value: patient.currentDose,
+                  audit: patient.fieldAudit['current_dose'],
+                ),
               ],
             ),
     );
@@ -673,6 +951,11 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
       icon: Icons.assignment_outlined,
       title: 'Doctor orders',
       accent: accent,
+      backgroundColor: _ordersBackground,
+      trailing: _PatientFieldAuditMarker(
+        label: 'أوامر الطبيب',
+        audit: patient.fieldAudit['doctor_orders'],
+      ),
       child: orders.isEmpty
           ? const _EmptyHint()
           : Column(
@@ -717,8 +1000,21 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                                   color: _muted,
                                 ),
                               ),
+                              if (orders[i].operationList != null)
+                                Text(
+                                  '${orders[i].operationList!.label} · ${formatPatientDate(orders[i].operationDate ?? orders[i].createdAt)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF1E6FD9),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                             ],
                           ),
+                        ),
+                        _PatientFieldAuditMarker(
+                          label: 'أمر الطبيب',
+                          audit: patient.fieldAudit['doctor_orders'],
                         ),
                       ],
                     ),
@@ -729,109 +1025,33 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
   }
 }
 
-class _HeaderChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-
-  const _HeaderChip({required this.icon, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: Colors.white),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SnapshotMetric extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color accent;
-
-  const _SnapshotMetric({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.accent,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(15),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 19, color: accent),
-          const SizedBox(height: 9),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: _ink,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: _muted, fontSize: 10),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SectionCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final Color accent;
+  final Color backgroundColor;
   final Widget child;
+  final Widget? trailing;
+  final bool compact;
 
   const _SectionCard({
     required this.icon,
     required this.title,
     required this.accent,
+    required this.backgroundColor,
     required this.child,
+    this.trailing,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.all(16),
+      margin: EdgeInsets.only(top: compact ? 10 : 14),
+      padding: EdgeInsets.all(compact ? 12 : 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: backgroundColor,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: accent.withValues(alpha: 0.08)),
         boxShadow: const [
@@ -861,25 +1081,30 @@ class _SectionCard extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(7),
+                        padding: EdgeInsets.all(compact ? 6 : 7),
                         decoration: BoxDecoration(
                           color: accent.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(icon, size: 20, color: accent),
                       ),
-                      const SizedBox(width: 10),
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: _ink,
+                      SizedBox(width: compact ? 8 : 10),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: _ink,
+                          ),
                         ),
                       ),
+                      ?trailing,
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: compact ? 10 : 14),
                   child,
                 ],
               ),
@@ -891,12 +1116,69 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
+class _PatientFieldAuditMarker extends StatelessWidget {
+  final String label;
+  final PatientFieldAudit? audit;
+  final Color color;
+
+  const _PatientFieldAuditMarker({
+    required this.label,
+    required this.audit,
+    this.color = _muted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'سجل تعديل: $label',
+      onPressed: () {
+        final updatedAt = audit?.updatedAt?.toLocal();
+        final updatedBy = audit?.updatedBy.trim();
+        showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(label),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  updatedBy == null || updatedBy.isEmpty
+                      ? 'لا يوجد سجل سابق لهذا الحقل.'
+                      : 'آخر تعديل بواسطة: $updatedBy',
+                ),
+                if (updatedAt != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'التاريخ: ${formatPatientDate(updatedAt)} '
+                    '${formatPatientTime(updatedAt)}',
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          ),
+        );
+      },
+      icon: Icon(Icons.info_outline, size: 16, color: color),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+    );
+  }
+}
+
 class _InfoRow extends StatelessWidget {
   final String label;
   final String value;
-  final bool ltr;
+  final PatientFieldAudit? audit;
 
-  const _InfoRow({required this.label, required this.value, this.ltr = false});
+  const _InfoRow({required this.label, required this.value, this.audit});
 
   @override
   Widget build(BuildContext context) {
@@ -914,11 +1196,10 @@ class _InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              textDirection: ltr ? TextDirection.ltr : null,
-              textAlign: ltr ? TextAlign.right : null,
               style: const TextStyle(fontWeight: FontWeight.w600, color: _ink),
             ),
           ),
+          _PatientFieldAuditMarker(label: label, audit: audit),
         ],
       ),
     );
@@ -929,11 +1210,13 @@ class _LabeledChips extends StatelessWidget {
   final String label;
   final List<String> values;
   final Color accent;
+  final PatientFieldAudit? audit;
 
   const _LabeledChips({
     required this.label,
     required this.values,
     required this.accent,
+    required this.audit,
   });
 
   @override
@@ -941,107 +1224,530 @@ class _LabeledChips extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(fontWeight: FontWeight.w700, color: _muted),
-        ),
-        const SizedBox(height: 6),
-        if (values.isEmpty)
-          const _EmptyHint()
-        else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final value in values)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    value,
-                    style: TextStyle(
-                      color: Color.lerp(accent, Colors.black, 0.3),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
                 ),
-            ],
-          ),
+              ),
+            ),
+            _PatientFieldAuditMarker(label: label, audit: audit),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: values.isEmpty
+                    ? const [
+                        Padding(
+                          padding: EdgeInsets.symmetric(vertical: 5),
+                          child: Text(
+                            'لا توجد بيانات',
+                            style: TextStyle(color: _muted, fontSize: 12),
+                          ),
+                        ),
+                      ]
+                    : [
+                        for (final value in values)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: accent.withValues(alpha: 0.12),
+                              ),
+                            ),
+                            child: Text(
+                              value,
+                              style: TextStyle(
+                                color: Color.lerp(accent, Colors.black, 0.3),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
 }
 
-class _VitalShiftRow extends StatelessWidget {
-  final VitalShift shift;
-  final VitalReading? reading;
+enum _VitalMetric {
+  bloodPressure,
+  heartRate,
+  respiratoryRate,
+  oxygenSaturation,
+  temperature,
+  consciousness;
 
-  const _VitalShiftRow({required this.shift, required this.reading});
+  String get label => switch (this) {
+    bloodPressure => 'BP',
+    heartRate => 'HR',
+    respiratoryRate => 'RR',
+    oxygenSaturation => 'SpO₂',
+    temperature => 'Temp.',
+    consciousness => 'الوعي',
+  };
+
+  String get auditKey => switch (this) {
+    bloodPressure => 'bp',
+    heartRate => 'hr',
+    respiratoryRate => 'rr',
+    oxygenSaturation => 'spo2',
+    temperature => 'temp',
+    consciousness => 'conscious_level',
+  };
+
+  String value(VitalReading? reading) => switch (this) {
+    bloodPressure => reading?.bp ?? '',
+    heartRate => reading?.hr ?? '',
+    respiratoryRate => reading?.rr ?? '',
+    oxygenSaturation => reading?.spo2 ?? '',
+    temperature => reading?.temp ?? '',
+    consciousness => reading?.consciousLevel ?? '',
+  };
+}
+
+class _VitalReferenceRange {
+  final double min;
+  final double max;
+  final double? secondMin;
+  final double? secondMax;
+  final String label;
+
+  const _VitalReferenceRange({
+    required this.min,
+    required this.max,
+    this.secondMin,
+    this.secondMax,
+    required this.label,
+  });
+}
+
+_VitalReferenceRange? _referenceRange(
+  _VitalMetric metric,
+  double? ageInMonths,
+) {
+  // Pediatric HR/RR/BP bands reuse the app's reference pages. Adult ranges
+  // follow MedlinePlus: https://medlineplus.gov/ency/article/002341.htm.
+  final pediatricBand = ageInMonths == null
+      ? null
+      : ageInMonths < 3
+      ? 0
+      : ageInMonths < 12
+      ? 1
+      : ageInMonths < 36
+      ? 2
+      : ageInMonths < 72
+      ? 3
+      : ageInMonths < 144
+      ? 4
+      : ageInMonths < 216
+      ? 5
+      : null;
+
+  switch (metric) {
+    case _VitalMetric.heartRate:
+      if (ageInMonths == null) return null;
+      const ranges = [
+        (110.0, 160.0),
+        (90.0, 150.0),
+        (80.0, 125.0),
+        (70.0, 115.0),
+        (60.0, 100.0),
+        (60.0, 100.0),
+      ];
+      final range = pediatricBand == null
+          ? (60.0, 100.0)
+          : ranges[pediatricBand];
+      return _VitalReferenceRange(
+        min: range.$1,
+        max: range.$2,
+        label: '${range.$1.toInt()}–${range.$2.toInt()} نبضة/دقيقة',
+      );
+    case _VitalMetric.respiratoryRate:
+      if (ageInMonths == null) return null;
+      const ranges = [
+        (30.0, 60.0),
+        (25.0, 45.0),
+        (20.0, 30.0),
+        (20.0, 25.0),
+        (14.0, 22.0),
+        (12.0, 18.0),
+      ];
+      final range = pediatricBand == null
+          ? (12.0, 18.0)
+          : ranges[pediatricBand];
+      return _VitalReferenceRange(
+        min: range.$1,
+        max: range.$2,
+        label: '${range.$1.toInt()}–${range.$2.toInt()} نفس/دقيقة',
+      );
+    case _VitalMetric.bloodPressure:
+      if (ageInMonths == null) return null;
+      const ranges = [
+        (65.0, 85.0, 45.0, 55.0),
+        (70.0, 100.0, 50.0, 65.0),
+        (90.0, 105.0, 55.0, 70.0),
+        (95.0, 110.0, 60.0, 75.0),
+        (100.0, 120.0, 60.0, 75.0),
+        (100.0, 120.0, 70.0, 80.0),
+      ];
+      final range = pediatricBand == null
+          ? (90.0, 120.0, 60.0, 80.0)
+          : ranges[pediatricBand];
+      return _VitalReferenceRange(
+        min: range.$1,
+        max: range.$2,
+        secondMin: range.$3,
+        secondMax: range.$4,
+        label:
+            '${range.$1.toInt()}–${range.$2.toInt()}/${range.$3.toInt()}–${range.$4.toInt()} mmHg',
+      );
+    case _VitalMetric.oxygenSaturation:
+      // Healthy sea-level reference range: https://www.ncbi.nlm.nih.gov/books/NBK525974/.
+      return const _VitalReferenceRange(min: 95, max: 100, label: '95–100%');
+    case _VitalMetric.temperature:
+      return const _VitalReferenceRange(
+        min: 36.5,
+        max: 37.3,
+        label: '36.5–37.3 °C',
+      );
+    case _VitalMetric.consciousness:
+      return null;
+  }
+}
+
+List<double> _vitalNumbers(String value) => RegExp(r'-?\d+(?:[.,]\d+)?')
+    .allMatches(value)
+    .map((match) {
+      return double.parse(match.group(0)!.replaceAll(',', '.'));
+    })
+    .toList(growable: false);
+
+bool _isOutsideReference(
+  _VitalMetric metric,
+  String value,
+  _VitalReferenceRange? range,
+) {
+  if (range == null || value.isEmpty) return false;
+  final numbers = _vitalNumbers(value);
+  if (numbers.isEmpty) return false;
+  if (metric == _VitalMetric.bloodPressure) {
+    if (numbers.length < 2) return false;
+    return numbers[0] < range.min ||
+        numbers[0] > range.max ||
+        numbers[1] < range.secondMin! ||
+        numbers[1] > range.secondMax!;
+  }
+  return numbers.first < range.min || numbers.first > range.max;
+}
+
+String? _vitalTrend(String current, String? previous) {
+  if (previous == null || current.isEmpty || previous.isEmpty) return null;
+  final currentValues = _vitalNumbers(current);
+  final previousValues = _vitalNumbers(previous);
+  if (currentValues.isEmpty || previousValues.isEmpty) return null;
+
+  final difference = currentValues.first - previousValues.first;
+  if (difference == 0) return null;
+  final change = difference.abs() == difference.abs().roundToDouble()
+      ? difference.abs().toStringAsFixed(0)
+      : difference.abs().toStringAsFixed(1);
+  final arrow = difference > 0 ? '↑' : '↓';
+  return '$arrow$change';
+}
+
+class _VitalsDayCard extends StatefulWidget {
+  final DateTime day;
+  final Map<VitalShift, VitalReading> readings;
+  final Map<VitalShift, VitalReading>? previousReadings;
+  final double? ageInMonths;
+  final Map<String, PatientFieldAudit> fieldAudit;
+  final Color accent;
+  final bool initiallyExpanded;
+
+  const _VitalsDayCard({
+    required this.day,
+    required this.readings,
+    required this.previousReadings,
+    required this.ageInMonths,
+    required this.fieldAudit,
+    required this.accent,
+    required this.initiallyExpanded,
+  });
+
+  @override
+  State<_VitalsDayCard> createState() => _VitalsDayCardState();
+}
+
+class _VitalsDayCardState extends State<_VitalsDayCard> {
+  late bool _expanded;
+
+  DateTime get day => widget.day;
+  Map<VitalShift, VitalReading> get readings => widget.readings;
+  Map<VitalShift, VitalReading>? get previousReadings =>
+      widget.previousReadings;
+  double? get ageInMonths => widget.ageInMonths;
+  Map<String, PatientFieldAudit> get fieldAudit => widget.fieldAudit;
+  Color get accent => widget.accent;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.initiallyExpanded;
+  }
+
+  Widget _summaryMetric(_VitalMetric metric) {
+    final morning = metric.value(readings[VitalShift.morning]);
+    final evening = metric.value(readings[VitalShift.evening]);
+    if (morning.isEmpty && evening.isEmpty) return const SizedBox.shrink();
+
+    final range = _referenceRange(metric, ageInMonths);
+    final morningOutside = _isOutsideReference(metric, morning, range);
+    final eveningOutside = _isOutsideReference(metric, evening, range);
+    final outside = morningOutside || eveningOutside;
+    final valueStyle = TextStyle(
+      color: outside ? const Color(0xFFB91C1C) : _ink,
+      fontSize: 10,
+      fontWeight: FontWeight.w700,
+    );
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color: outside ? const Color(0xFFFEE2E2) : Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: outside ? const Color(0xFFFCA5A5) : _line),
+      ),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${metric.label} ',
+              style: const TextStyle(
+                color: _muted,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (morning.isNotEmpty)
+              TextSpan(text: 'ص $morning', style: valueStyle),
+            if (morning.isNotEmpty && evening.isNotEmpty)
+              const TextSpan(text: '  '),
+            if (evening.isNotEmpty)
+              TextSpan(text: 'م $evening', style: valueStyle),
+          ],
+        ),
+        maxLines: 1,
+        softWrap: false,
+      ),
+    );
+  }
+
+  Widget _shiftHeader(String title, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          title,
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _valueCell(_VitalMetric metric, VitalShift shift) {
+    final reading = readings[shift];
+    final value = metric.value(reading);
+    final previous = metric.value(previousReadings?[shift]);
+    final range = _referenceRange(metric, ageInMonths);
+    final outside = _isOutsideReference(metric, value, range);
+    final trend = _vitalTrend(value, previous);
+    final audit = fieldAudit[patientVitalAuditKey(day, shift, metric.auditKey)];
+
+    return Expanded(
+      child: Tooltip(
+        message: range == null
+            ? 'لا يوجد مجال رقمي محدد لهذا القياس'
+            : 'المجال المرجعي: ${range.label}',
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: BoxDecoration(
+            color: outside ? const Color(0xFFFEE2E2) : Colors.white,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: outside ? const Color(0xFFFCA5A5) : _line,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 3,
+            children: [
+              Text(
+                value.isEmpty ? '—' : value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: outside ? const Color(0xFFB91C1C) : _ink,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (trend != null)
+                Tooltip(
+                  message: metric == _VitalMetric.bloodPressure
+                      ? 'تغير الضغط الانقباضي عن اليوم السابق لنفس الفترة'
+                      : 'التغير عن اليوم السابق لنفس الفترة',
+                  child: Text(
+                    trend,
+                    style: const TextStyle(
+                      color: Color(0xFF64748B),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              if (value.isNotEmpty || audit != null)
+                _PatientFieldAuditMarker(
+                  label: '${metric.label} - ${shift.label}',
+                  audit: audit,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final reading = this.reading;
-    final isMorning = shift == VitalShift.morning;
-    final values = reading == null
-        ? const <String>[]
-        : [
-            if (reading.bp.isNotEmpty) 'BP ${reading.bp}',
-            if (reading.hr.isNotEmpty) 'HR ${reading.hr}',
-            if (reading.rr.isNotEmpty) 'RR ${reading.rr}',
-            if (reading.spo2.isNotEmpty) 'SpO2 ${reading.spo2}',
-            if (reading.temp.isNotEmpty) 'Temp ${reading.temp}',
-            if (reading.consciousLevel.isNotEmpty) reading.consciousLevel,
-          ];
+    const morningColor = Color(0xFFE09B00);
+    const eveningColor = Color(0xFF4A5BD0);
 
     return Container(
-      margin: const EdgeInsets.only(top: 6),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: isMorning ? const Color(0xFFFFFBEA) : const Color(0xFFF1F4FF),
-        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xFFF8FBFF),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _line),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            isMorning ? Icons.wb_sunny_outlined : Icons.nights_stay_outlined,
-            size: 18,
-            color: isMorning
-                ? const Color(0xFFE09B00)
-                : const Color(0xFF4A5BD0),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 56,
-            child: Text(
-              shift.label,
+      child: ExpansionTile(
+        key: PageStorageKey<String>('vitals-${day.toIso8601String()}'),
+        initiallyExpanded: _expanded,
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: EdgeInsets.zero,
+        title: Row(
+          children: [
+            Icon(Icons.calendar_today_outlined, size: 16, color: accent),
+            const SizedBox(width: 6),
+            Text(
+              formatPatientDate(day),
               style: const TextStyle(fontWeight: FontWeight.w700, color: _ink),
             ),
-          ),
-          Expanded(
-            child: values.isEmpty
-                ? const Text('—', style: TextStyle(color: _muted))
-                : Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
-                      children: [
-                        for (final value in values)
-                          Text(
-                            value,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
+            if (!_expanded) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  key: PageStorageKey<String>(
+                    'vitals-summary-${day.toIso8601String()}',
+                  ),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final metric in _VitalMetric.values) ...[
+                        _summaryMetric(metric),
+                        const SizedBox(width: 5),
                       ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        onExpansionChanged: (expanded) {
+          setState(() => _expanded = expanded);
+        },
+        children: [
+          if (previousReadings != null)
+            const Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Text(
+                'التغير عن اليوم السابق المسجل',
+                style: TextStyle(color: _muted, fontSize: 10),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const SizedBox(
+                width: 48,
+                child: Text(
+                  'العلامة',
+                  style: TextStyle(color: _muted, fontSize: 11),
+                ),
+              ),
+              _shiftHeader('صباحًا', morningColor),
+              const SizedBox(width: 6),
+              _shiftHeader('مساءً', eveningColor),
+            ],
+          ),
+          const Divider(height: 10, color: _line),
+          for (var index = 0; index < _VitalMetric.values.length; index++) ...[
+            if (index > 0) const SizedBox(height: 5),
+            Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  child: Text(
+                    _VitalMetric.values[index].label,
+                    style: const TextStyle(
+                      color: _muted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-          ),
+                ),
+                _valueCell(_VitalMetric.values[index], VitalShift.morning),
+                const SizedBox(width: 6),
+                _valueCell(_VitalMetric.values[index], VitalShift.evening),
+              ],
+            ),
+          ],
         ],
       ),
     );

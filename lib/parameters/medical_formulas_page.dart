@@ -586,23 +586,16 @@ final List<_Formula> _formulas = [
 ];
 
 class MedicalFormulasPage extends StatefulWidget {
-  const MedicalFormulasPage({
-    super.key,
-    required this.isArabic,
-    required this.role,
-    required this.onLanguageChanged,
-  });
+  const MedicalFormulasPage({super.key, required this.isArabic});
 
   final bool isArabic;
-  final String role;
-  final ValueChanged<bool> onLanguageChanged;
 
   @override
   State<MedicalFormulasPage> createState() => _MedicalFormulasPageState();
 }
 
 class _MedicalFormulasPageState extends State<MedicalFormulasPage> {
-  late bool _isArabic = widget.isArabic;
+  bool get _isArabic => widget.isArabic;
   String _search = '';
 
   String tr(String ar, String en) => _isArabic ? ar : en;
@@ -627,19 +620,6 @@ class _MedicalFormulasPageState extends State<MedicalFormulasPage> {
             foregroundColor: _navy,
             actions: [
               AccountButton(isArabic: _isArabic),
-              Center(
-                child: Text(
-                  tr('العربية', 'English'),
-                  style: const TextStyle(fontSize: 12, color: _purple),
-                ),
-              ),
-              Switch(
-                value: _isArabic,
-                onChanged: (value) {
-                  setState(() => _isArabic = value);
-                  widget.onLanguageChanged(value);
-                },
-              ),
               const SizedBox(width: 8),
             ],
             bottom: TabBar(
@@ -689,8 +669,8 @@ class _MedicalFormulasPageState extends State<MedicalFormulasPage> {
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Text(
         tr(
-          'للمساعدة السريرية فقط وليست وصفة علاجية. راجع التشخيص، العمر، الحساسية، وظائف الكلى والكبد، التركيز، الحد الأقصى، والبروتوكول المحلي قبل إعطاء أي دواء. الدور الحالي: ${widget.role}',
-          'Clinical support only, not a prescription. Verify diagnosis, age, allergies, renal/hepatic function, concentration, maximum dose, and local protocol before giving any medicine. Active role: ${widget.role}',
+          'للمساعدة السريرية فقط وليست وصفة علاجية. راجع التشخيص، العمر، الحساسية، وظائف الكلى والكبد، التركيز، الحد الأقصى، والبروتوكول المحلي قبل إعطاء أي دواء.',
+          'Clinical support only, not a prescription. Verify diagnosis, age, allergies, renal/hepatic function, concentration, maximum dose, and local protocol before giving any medicine.',
         ),
         style: const TextStyle(
           color: Color(0xFF9B2C2C),

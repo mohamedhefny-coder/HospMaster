@@ -29,6 +29,11 @@ String accessErrorMessage(Object error, bool isArabic) {
         ? 'جدول service_access غير موجود. شغّل ملف supabase/migrations/20261118_service_access.sql في Supabase ثم أعد المحاولة.'
         : 'The service_access table is missing. Run supabase/migrations/20261118_service_access.sql in Supabase and try again.';
   }
+  if (text.contains('surgery_departments')) {
+    return isArabic
+        ? 'جدول surgery_departments غير موجود. شغّل ملف supabase/migrations/20261129_surgery_departments.sql ثم أعد المحاولة.'
+        : 'The surgery_departments table is missing. Run supabase/migrations/20261129_surgery_departments.sql and try again.';
+  }
   if (text.contains('23505')) {
     return isArabic
         ? 'هذا الطلب موجود بالفعل.'
@@ -282,7 +287,7 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
                   if (access == null)
                     const Center(child: CircularProgressIndicator())
                   else
-                    for (final service in HospService.values)
+                    for (final service in access.availableServices)
                       _serviceTile(service, access.statuses[service]),
                   if (_error != null) ...[
                     const SizedBox(height: 12),

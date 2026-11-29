@@ -7,12 +7,13 @@ import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/custom_waiting_lists_section.dart';
-import 'package:hospmaster/surgery/oncology_surgery_page.dart';
+import 'package:hospmaster/surgery/custom_surgery_departments_section.dart';
 import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
 import 'package:hospmaster/surgery/patient_repository.dart';
 import 'package:hospmaster/surgery/pediatric_surgery_waiting_repository.dart';
 import 'package:hospmaster/surgery/surgery_department_page.dart';
 import 'package:hospmaster/surgery/supabase_config.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -138,25 +139,127 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   ClinicKind? _openClinic;
   final List<ClinicPatient> _clinicPatients = [];
   final List<PediatricPatient> _pediatricPatients = [];
-  bool _isArabic = true;
-  String _role = 'Doctor';
+  final bool _isArabic = true;
+  String? _doctorName;
+  bool _doctorNamePrompted = false;
   String _search = '';
+  final List<SurgeryDepartmentService> _demoSurgeryDepartments = [];
 
   bool get _rtl => _isArabic;
 
   bool _can(HospService service) => widget.services?.contains(service) ?? true;
   bool get _canSurgeryDepartments =>
-      _can(HospService.generalSurgery) || _can(HospService.oncologySurgery);
+      widget.services == null ||
+      widget.services!.any((service) => service.isSurgicalDepartment);
   bool get _canWaitingLists =>
       _can(HospService.pediatricSurgery) || _can(HospService.otherWaitingLists);
   bool get _canHospital => _canSurgeryDepartments || _canWaitingLists;
   bool get _canClinics =>
       _can(HospService.obgynClinic) || _can(HospService.pediatricsClinic);
+  bool get _canMedicalParameters =>
+      widget.services == null || isCurrentUserAdmin();
   int get _waiting =>
       _queue.where((entry) => entry.status == QueueStatus.waiting).length;
 
   String tr(String ar, String en) => _isArabic ? ar : en;
   TextDirection get _direction => _rtl ? TextDirection.rtl : TextDirection.ltr;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!SurgerySupabaseConfig.isConfigured) return;
+    final metadata =
+        Supabase.instance.client.auth.currentUser?.userMetadata ?? const {};
+    _doctorName = _cleanDoctorName(
+      metadata['doctor_name'] ?? metadata['full_name'] ?? metadata['name'],
+    );
+    _doctorNamePrompted =
+        _cleanDoctorName(metadata['doctor_name'])?.isNotEmpty ?? false;
+  }
+
+  String? _cleanDoctorName(Object? value) {
+    if (value is! String) return null;
+    final name = value.trim().replaceFirst(
+      RegExp(r'^(?:دكتور\s*|د\.?\s*|Dr\.?\s*)', caseSensitive: false),
+      '',
+    );
+    return name.isEmpty ? null : name;
+  }
+
+  Future<bool> _ensureDoctorName() async {
+    if (widget.isGuest || !SurgerySupabaseConfig.isConfigured) return true;
+    final auth = Supabase.instance.client.auth;
+    if (_doctorNamePrompted || auth.currentUser == null) return true;
+
+    final controller = TextEditingController(text: _doctorName ?? '');
+    final formKey = GlobalKey<FormState>();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('اسم الطبيب'),
+          content: Form(
+            key: formKey,
+            child: TextFormField(
+              controller: controller,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              decoration: const InputDecoration(
+                labelText: 'اسم الطبيب',
+                prefixText: 'د. ',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'أدخل اسم الطبيب'
+                  : null,
+              onFieldSubmitted: (_) {
+                if (formKey.currentState!.validate()) {
+                  Navigator.pop(context, controller.text.trim());
+                }
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState!.validate()) {
+                  Navigator.pop(context, controller.text.trim());
+                }
+              },
+              child: const Text('حفظ ومتابعة'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (name == null) return false;
+
+    final cleanedName = _cleanDoctorName(name);
+    if (cleanedName == null) return false;
+    try {
+      await auth.updateUser(UserAttributes(data: {'doctor_name': cleanedName}));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('تعذر حفظ اسم الطبيب: $error')));
+      }
+      return false;
+    }
+
+    if (!mounted) return false;
+    setState(() {
+      _doctorName = cleanedName;
+      _doctorNamePrompted = true;
+    });
+    return true;
+  }
 
   void _callNext() {
     final current = _queue
@@ -388,8 +491,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 ),
               ),
             ),
-            title: const Text(
-              'Dr. Ahmed Saleh',
+            title: Text(
+              _doctorName == null ? 'الطبيب' : 'د. $_doctorName',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 12,
@@ -397,7 +500,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
               ),
             ),
             subtitle: Text(
-              _role,
+              tr('طبيب', 'Doctor'),
               style: const TextStyle(color: Color(0xFF91B5CB), fontSize: 10),
             ),
           ),
@@ -502,39 +605,16 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           icon: const Icon(Icons.home_outlined),
         ),
         AccountButton(isArabic: _isArabic),
-        OutlinedButton.icon(
-          onPressed: () => setState(() => _isArabic = !_isArabic),
-          icon: const Icon(Icons.language, size: 16),
-          label: Text(_isArabic ? 'English' : 'العربية'),
-          style: OutlinedButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-        ),
-        if (!widget.isGuest) ...[
-          const SizedBox(width: 8),
-          DropdownButton<String>(
-            value: _role,
-            underline: const SizedBox(),
-            isDense: true,
-            style: const TextStyle(
-              fontSize: 12,
-              color: teal,
-              fontWeight: FontWeight.bold,
-            ),
-            items: const ['Admin', 'Receptionist', 'Doctor', 'Patient']
-                .map((role) => DropdownMenuItem(value: role, child: Text(role)))
-                .toList(),
-            onChanged: (role) => setState(() => _role = role ?? _role),
-          ),
-        ],
       ],
     );
+    final greetingText = _doctorName == null
+        ? tr('أهلاً دكتور', 'Welcome, Doctor')
+        : tr('أهلاً د. $_doctorName', 'Welcome, Dr. $_doctorName');
     final greeting = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          tr('صباح الخير، د. أحمد', 'Good morning, Dr. Ahmed'),
+          greetingText,
           style: const TextStyle(
             color: Color(0xFF172B4D),
             fontSize: 21,
@@ -714,18 +794,21 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          _heroChip(
-                            Icons.local_hospital_outlined,
-                            tr('المستشفى', 'Hospital'),
-                          ),
-                          _heroChip(
-                            Icons.medical_services_outlined,
-                            tr('العيادات', 'Clinics'),
-                          ),
-                          _heroChip(
-                            Icons.calculate_outlined,
-                            tr('المعادلات الطبية', 'Medical formulas'),
-                          ),
+                          if (_canHospital)
+                            _heroChip(
+                              Icons.local_hospital_outlined,
+                              tr('المستشفى', 'Hospital'),
+                            ),
+                          if (_canClinics)
+                            _heroChip(
+                              Icons.medical_services_outlined,
+                              tr('العيادات', 'Clinics'),
+                            ),
+                          if (_canMedicalParameters)
+                            _heroChip(
+                              Icons.calculate_outlined,
+                              tr('المعادلات الطبية', 'Medical formulas'),
+                            ),
                         ],
                       ),
                     ],
@@ -787,19 +870,19 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   }),
                 ),
               ),
-            SizedBox(
-              width: wide ? 280 : double.infinity,
-              child: _managerCard(
-                title: 'Medical Parameters',
-                arabicTitle: 'المعايير الطبية',
-                arabicDescription: 'المعادلات الطبية، اللغة وإعدادات النظام',
-                description:
-                    'Medical formulas, language, and system preferences',
-                icon: Icons.tune_outlined,
-                colors: const [Color(0xFF7A4CB3), Color(0xFF513086)],
-                onTap: _showParameters,
+            if (_canMedicalParameters)
+              SizedBox(
+                width: wide ? 280 : double.infinity,
+                child: _managerCard(
+                  title: 'Medical Parameters',
+                  arabicTitle: 'المعايير الطبية',
+                  arabicDescription: 'المعادلات الطبية والإعدادات السريرية',
+                  description: 'Medical formulas and clinical settings',
+                  icon: Icons.tune_outlined,
+                  colors: const [Color(0xFF7A4CB3), Color(0xFF513086)],
+                  onTap: _showParameters,
+                ),
               ),
-            ),
           ],
         ),
       ],
@@ -962,46 +1045,58 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           spacing: 16,
           runSpacing: 16,
           children: [
-            if (_can(HospService.generalSurgery))
-              SizedBox(
-                width: wide ? 310 : double.infinity,
-                child: _managerCard(
-                  title: 'General Surgery',
-                  arabicTitle: 'الجراحة العامة',
-                  arabicDescription: 'قائمة انتظار العمليات والمتابعة',
-                  description: 'Surgery waiting list and follow-up',
-                  icon: Icons.local_hospital_outlined,
-                  colors: const [Color(0xFF1E6FD9), Color(0xFF22A38A)],
-                  onTap: () => _openSurgeryPage(
-                    (_) => PatientFollowUpSheetPage(
-                      repository: widget.isGuest
-                          ? _demoSurgeryRepository
-                          : null,
+            for (final service in HospService.surgicalDepartments)
+              if (_can(service))
+                SizedBox(
+                  width: wide ? 310 : double.infinity,
+                  child: _managerCard(
+                    title: service.englishName,
+                    arabicTitle: service.arabicName,
+                    arabicDescription: 'إدارة ملف المرضى ومتابعة القسم',
+                    description: 'Patient records and department follow-up',
+                    icon: service.icon,
+                    colors: service == HospService.oncologySurgery
+                        ? const [Color(0xFF7A4CB3), Color(0xFF513086)]
+                        : const [Color(0xFF1E6FD9), Color(0xFF22A38A)],
+                    onTap: () => _openSurgeryPage(
+                      (_) => PatientFollowUpSheetPage(
+                        repository: widget.isGuest
+                            ? _demoSurgeryRepository
+                            : null,
+                        department: service.departmentKey ?? service.key,
+                        departmentName: service.label(_isArabic),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if (_can(HospService.oncologySurgery))
-              SizedBox(
-                width: wide ? 310 : double.infinity,
-                child: _managerCard(
-                  title: 'Oncology Surgery',
-                  arabicTitle: 'جراحة الأورام',
-                  arabicDescription: 'تسجيل مرضى جراحة الأورام ومتابعتهم',
-                  description:
-                      'Register and follow up oncology surgery patients',
-                  icon: Icons.healing_outlined,
-                  colors: const [Color(0xFF7A4CB3), Color(0xFF513086)],
-                  onTap: () => _openSurgeryPage(
-                    (_) => OncologySurgeryPage(
-                      repository: widget.isGuest
-                          ? _demoSurgeryRepository
-                          : null,
-                    ),
-                  ),
-                ),
-              ),
           ],
+        ),
+        CustomSurgeryDepartmentsSection(
+          wide: wide,
+          services: widget.services,
+          canManage: widget.isGuest || isCurrentUserAdmin(),
+          loadDepartments: () => widget.isGuest
+              ? Future.value(List.of(_demoSurgeryDepartments))
+              : ServiceAccessRepository().listSurgeryDepartments(),
+          createDepartment: (name) async {
+            if (!widget.isGuest) {
+              return ServiceAccessRepository().createSurgeryDepartment(name);
+            }
+            final department = SurgeryDepartmentService(
+              id: 'demo-${DateTime.now().microsecondsSinceEpoch}',
+              name: name,
+            );
+            _demoSurgeryDepartments.add(department);
+            return department;
+          },
+          cardBuilder: _managerCard,
+          onOpen: (department) => _openSurgeryPage(
+            (_) => PatientFollowUpSheetPage(
+              repository: widget.isGuest ? _demoSurgeryRepository : null,
+              department: department.id,
+              departmentName: department.name,
+            ),
+          ),
         ),
       ],
     );
@@ -1071,7 +1166,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 ? _demoListsRepository
                 : _listsRepository,
             canManage: widget.isGuest || isCurrentUserAdmin(),
-            cardBuilder: _managerCard,
+            cardBuilder: _customWaitingListCard,
             wide: wide,
           ),
       ],
@@ -1084,7 +1179,27 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   final _demoWaitingRepository = DemoPediatricSurgeryWaitingRepository();
   final _demoDoctorsRepository = DemoPediatricSurgeryDoctorsRepository();
 
-  void _openSurgeryPage(WidgetBuilder builder) {
+  Widget _customWaitingListCard({
+    required String title,
+    required String arabicTitle,
+    required String arabicDescription,
+    required String description,
+    required IconData icon,
+    required List<Color> colors,
+    required VoidCallback onTap,
+  }) => _managerCard(
+    title: title,
+    arabicTitle: arabicTitle,
+    arabicDescription: arabicDescription,
+    description: description,
+    icon: icon,
+    colors: colors,
+    onTap: () async {
+      if (await _ensureDoctorName() && mounted) onTap();
+    },
+  );
+
+  Future<void> _openSurgeryPage(WidgetBuilder builder) async {
     // Guests get in-memory demo data, so Supabase is not needed.
     if (!widget.isGuest && !SurgerySupabaseConfig.isConfigured) {
       showDialog<void>(
@@ -1111,6 +1226,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       return;
     }
 
+    if (!await _ensureDoctorName() || !mounted) return;
     Navigator.of(context).push(MaterialPageRoute(builder: builder));
   }
 
@@ -1310,11 +1426,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   void _showParameters() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => MedicalFormulasPage(
-          isArabic: _isArabic,
-          role: _role,
-          onLanguageChanged: (value) => setState(() => _isArabic = value),
-        ),
+        builder: (_) => MedicalFormulasPage(isArabic: _isArabic),
       ),
     );
   }
@@ -1414,7 +1526,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   description: 'Manage Obstetrics & Gynecology clinic patients',
                   icon: Icons.pregnant_woman_rounded,
                   colors: const [Color(0xFFD6457F), Color(0xFF9B2C62)],
-                  onTap: () => setState(() => _openClinic = ClinicKind.obgyn),
+                  onTap: () async {
+                    if (await _ensureDoctorName() && mounted) {
+                      setState(() => _openClinic = ClinicKind.obgyn);
+                    }
+                  },
                 ),
               ),
             if (_can(HospService.pediatricsClinic))
@@ -1431,8 +1547,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                       'Manage pediatric patients, growth and vaccinations',
                   icon: Icons.child_care_rounded,
                   colors: const [Color(0xFF29A3F0), Color(0xFF0F5FA8)],
-                  onTap: () =>
-                      setState(() => _openClinic = ClinicKind.pediatrics),
+                  onTap: () async {
+                    if (await _ensureDoctorName() && mounted) {
+                      setState(() => _openClinic = ClinicKind.pediatrics);
+                    }
+                  },
                 ),
               ),
           ],
