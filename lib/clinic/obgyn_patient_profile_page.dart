@@ -1,10 +1,12 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
+import 'package:hospmaster/clinic/obgyn_document_actions.dart';
+import 'package:hospmaster/clinic/obgyn_documents.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
+import 'package:hospmaster/clinic/obgyn_widgets.dart';
+import 'package:hospmaster/clinic/obgyn_followup_sections.dart';
 import 'package:image_picker/image_picker.dart';
 
 const _rose = Color(0xFFD6457F);
@@ -25,6 +27,8 @@ class ObgynPatientProfilePage extends StatefulWidget {
     required this.patient,
     this.repository,
     this.onPatientChanged,
+    this.onPatientDeleted,
+    this.doctorName = '',
   });
 
   final ClinicPatient patient;
@@ -32,6 +36,10 @@ class ObgynPatientProfilePage extends StatefulWidget {
   /// Needed to attach photos; without it the photos section is read-only.
   final ObgynPatientRepository? repository;
   final ValueChanged<ClinicPatient>? onPatientChanged;
+
+  /// When set, the profile offers deleting the patient file.
+  final ValueChanged<ClinicPatient>? onPatientDeleted;
+  final String doctorName;
 
   @override
   State<ObgynPatientProfilePage> createState() =>
@@ -44,6 +52,162 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
   late ClinicPatient patient = widget.patient;
   final _urls = <String, Future<String>>{};
   bool _busy = false;
+
+  Future<void> _showReport() async {
+    final repository = widget.repository;
+    final id = patient.id;
+    await showObgynDocumentActions(
+      context,
+      title: 'تقرير حالة المريضة',
+      fileName: 'patient_report_${_fileStamp()}',
+      patient: patient,
+      repository: repository,
+      whatsAppMessage:
+          'مرحبًا ${patient.name}، هذا تقرير حالتك من عيادة النساء والتوليد:',
+      build: () async {
+        final hasRecords = repository != null && id != null;
+        return buildObgynReportPdf(
+          patient: patient,
+          doctorName: widget.doctorName,
+          visits: hasRecords ? await repository.fetchVisits(id) : const [],
+          scans: hasRecords ? await repository.fetchUltrasounds(id) : const [],
+        );
+      },
+    );
+  }
+
+  Future<void> _showPrescription() async {
+    final data = await showObgynPrescriptionSheet(
+      context,
+      patient: patient,
+      doctorName: widget.doctorName,
+    );
+    if (data == null || !mounted) return;
+    await showObgynDocumentActions(
+      context,
+      title: 'الروشتة',
+      fileName: 'prescription_${_fileStamp()}',
+      patient: patient,
+      repository: widget.repository,
+      whatsAppMessage:
+          'مرحبًا ${patient.name}، هذه روشتتك من عيادة النساء والتوليد:',
+      build: () => buildPrescriptionPdf(patient: patient, data: data),
+    );
+  }
+
+  String _fileStamp() {
+    final now = DateTime.now();
+    return '${now.year}${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _deletePatient() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: _red, size: 34),
+        title: const Text('حذف ملف المريضة؟'),
+        content: Text(
+          'سيتم حذف ملف ${patient.name} نهائيًا مع كل زياراته وفحوصات السونار '
+          'والصور والمستندات، ولا يمكن التراجع.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: _red),
+            child: const Text('حذف نهائيًا'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      if (widget.repository != null && patient.id != null) {
+        await widget.repository!.deletePatient(patient);
+      }
+      widget.onPatientDeleted?.call(patient);
+      navigator.pop();
+      messenger.showSnackBar(const SnackBar(content: Text('تم حذف الملف')));
+    } on Exception catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(describeObgynPatientStorageError(error))),
+      );
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _documentActions() {
+    Widget button(
+      IconData icon,
+      String label,
+      List<Color> colors,
+      VoidCallback onTap,
+    ) => Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _busy ? null : onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Ink(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: colors),
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: colors.last.withValues(alpha: 0.28),
+                  blurRadius: 12,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: Colors.white, size: 19),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Row(
+      children: [
+        button(Icons.assignment_rounded, 'تقرير الحالة', const [
+          Color(0xFF1E6FD9),
+          Color(0xFF22A38A),
+        ], _showReport),
+        const SizedBox(width: 10),
+        button(Icons.medication_rounded, 'كتابة روشتة', const [
+          _violet,
+          _rose,
+        ], _showPrescription),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +226,27 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        actions: [
+          if (widget.onPatientDeleted != null)
+            PopupMenuButton<String>(
+              tooltip: 'المزيد',
+              onSelected: (value) {
+                if (value == 'delete') _deletePatient();
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline_rounded, color: _red),
+                      SizedBox(width: 8),
+                      Text('حذف الملف', style: TextStyle(color: _red)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+        ],
       ),
       body: Stack(
         children: [
@@ -77,6 +262,8 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
                     children: [
                       _hero(context, gestationalAge, expectedDelivery),
                       const SizedBox(height: 12),
+                      _documentActions(),
+                      const SizedBox(height: 12),
                       _vitals(),
                       const SizedBox(height: 12),
                       _obstetric(gestationalAge, expectedDelivery),
@@ -86,6 +273,14 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
                       _history(),
                       const SizedBox(height: 12),
                       _photos(),
+                      if (widget.repository != null && patient.id != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: ObgynFollowUpSections(
+                            repository: widget.repository!,
+                            patient: patient,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -453,6 +648,15 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
               _blue,
             ),
           ]),
+          if (patient.address.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _wideNote(
+              'العنوان · Address',
+              patient.address,
+              Icons.location_on_rounded,
+              _amber,
+            ),
+          ],
           if (patient.complaint.isNotEmpty) ...[
             const SizedBox(height: 8),
             _wideNote(
@@ -600,7 +804,7 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
               borderRadius: BorderRadius.circular(16),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: _PhotoImage(url: _urlFor(path), fit: BoxFit.cover),
+                child: ObgynPhotoImage(url: _urlFor(path), fit: BoxFit.cover),
               ),
             ),
           ),
@@ -637,7 +841,7 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
   Future<void> _openViewer(int index) {
     return showDialog<void>(
       context: context,
-      builder: (_) => _PhotoViewer(
+      builder: (_) => ObgynPhotoViewer(
         count: patient.images.length,
         initialIndex: index,
         urlAt: (i) => _urlFor(patient.images[i]),
@@ -780,42 +984,11 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
   }
 
   Widget _section(String title, IconData icon, Color color, Widget content) {
-    return _Glass(
-      tint: color,
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [color, color.withValues(alpha: 0.65)],
-                  ),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, color: Colors.white, size: 17),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    color: _ink,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          content,
-        ],
-      ),
+    return ObgynGlassSection(
+      title: title,
+      icon: icon,
+      color: color,
+      child: content,
     );
   }
 
@@ -1044,186 +1217,6 @@ class _AuroraBackground extends StatelessWidget {
             colors: [color.withValues(alpha: 0.35), color.withValues(alpha: 0)],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _Glass extends StatelessWidget {
-  const _Glass({
-    required this.child,
-    required this.tint,
-    this.padding = const EdgeInsets.all(12),
-  });
-
-  final Widget child;
-  final Color tint;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(24);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: tint.withValues(alpha: 0.14),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.white.withValues(alpha: 0.72),
-                  Colors.white.withValues(alpha: 0.45),
-                ],
-                begin: AlignmentDirectional.topStart,
-                end: AlignmentDirectional.bottomEnd,
-              ),
-              borderRadius: radius,
-              border: Border.all(color: Colors.white.withValues(alpha: 0.85)),
-            ),
-            child: child,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PhotoImage extends StatelessWidget {
-  const _PhotoImage({required this.url, required this.fit});
-
-  final Future<String> url;
-  final BoxFit fit;
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<String>(
-      future: url,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return _placeholder(Icons.broken_image_rounded);
-        final data = snapshot.data;
-        if (data == null) return _placeholder(null);
-        return Image.network(
-          data,
-          fit: fit,
-          loadingBuilder: (context, child, progress) =>
-              progress == null ? child : _placeholder(null),
-          errorBuilder: (context, error, stack) =>
-              _placeholder(Icons.broken_image_rounded),
-        );
-      },
-    );
-  }
-
-  Widget _placeholder(IconData? icon) => ColoredBox(
-    color: _blue.withValues(alpha: 0.10),
-    child: Center(
-      child: icon == null
-          ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(icon, color: _muted),
-    ),
-  );
-}
-
-class _PhotoViewer extends StatefulWidget {
-  const _PhotoViewer({
-    required this.count,
-    required this.initialIndex,
-    required this.urlAt,
-  });
-
-  final int count;
-  final int initialIndex;
-  final Future<String> Function(int index) urlAt;
-
-  @override
-  State<_PhotoViewer> createState() => _PhotoViewerState();
-}
-
-class _PhotoViewerState extends State<_PhotoViewer> {
-  late final PageController _controller = PageController(
-    initialPage: widget.initialIndex,
-  );
-  late int _index = widget.initialIndex;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog.fullscreen(
-      backgroundColor: Colors.black,
-      child: Stack(
-        children: [
-          PageView.builder(
-            controller: _controller,
-            itemCount: widget.count,
-            onPageChanged: (i) => setState(() => _index = i),
-            itemBuilder: (context, i) => InteractiveViewer(
-              maxScale: 5,
-              child: _PhotoImage(url: widget.urlAt(i), fit: BoxFit.contain),
-            ),
-          ),
-          PositionedDirectional(
-            top: 12,
-            end: 12,
-            child: SafeArea(
-              child: IconButton.filled(
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.white24,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ),
-          ),
-          if (widget.count > 1)
-            Positioned(
-              bottom: 20,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '${_index + 1} / ${widget.count}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }

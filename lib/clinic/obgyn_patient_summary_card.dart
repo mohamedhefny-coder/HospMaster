@@ -2,13 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 
-const _ink = Color(0xFF1E1B3A);
-const _muted = Color(0xFF6B7280);
-const _rose = Color(0xFFD6457F);
-const _violet = Color(0xFF7C4DFF);
-const _teal = Color(0xFF0EA5A4);
-const _amber = Color(0xFFF59E0B);
-const _red = Color(0xFFEF4444);
+const _roseDeep = Color(0xFF6E1A44);
+const _roseDark = Color(0xFF8F2858);
+const _rosePale = Color(0xFFFFB3D1);
 
 class ObgynPatientSummaryCard extends StatelessWidget {
   const ObgynPatientSummaryCard({
@@ -27,7 +23,6 @@ class ObgynPatientSummaryCard extends StatelessWidget {
     final gestationalAge = patient.pregnant ? patient.gestationalAge() : null;
     final edd = patient.pregnant ? patient.edd : null;
     final status = _visitStatus(patient.visitType);
-    final accent = status.$2;
     final radius = BorderRadius.circular(24);
 
     return Padding(
@@ -37,7 +32,7 @@ class ObgynPatientSummaryCard extends StatelessWidget {
           borderRadius: radius,
           boxShadow: [
             BoxShadow(
-              color: accent.withValues(alpha: 0.16),
+              color: _roseDark.withValues(alpha: 0.35),
               blurRadius: 20,
               offset: const Offset(0, 8),
             ),
@@ -49,50 +44,39 @@ class ObgynPatientSummaryCard extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Ink(
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.white.withValues(alpha: 0.96),
-                  Color.alphaBlend(
-                    accent.withValues(alpha: 0.10),
-                    Colors.white.withValues(alpha: 0.88),
-                  ),
-                ],
+              gradient: const LinearGradient(
+                colors: [_roseDeep, _roseDark, Color(0xFFB03A73)],
                 begin: AlignmentDirectional.topStart,
                 end: AlignmentDirectional.bottomEnd,
               ),
               borderRadius: radius,
-              border: Border.all(color: Colors.white, width: 1.5),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.18),
+                width: 1.2,
+              ),
             ),
             child: InkWell(
               onTap: onTap,
               child: Stack(
                 children: [
                   PositionedDirectional(
-                    top: 0,
-                    bottom: 0,
-                    start: 0,
+                    top: -38,
+                    end: -26,
                     child: Container(
-                      width: 5,
+                      width: 120,
+                      height: 120,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [accent, accent.withValues(alpha: 0.35)],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                        ),
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.07),
                       ),
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(
-                      16,
-                      13,
-                      13,
-                      13,
-                    ),
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _header(accent),
+                        _header(),
                         const SizedBox(height: 10),
                         _tagsRow(status, gestationalAge, edd),
                         if (gestationalAge != null) ...[
@@ -111,47 +95,9 @@ class ObgynPatientSummaryCard extends StatelessWidget {
     );
   }
 
-  Widget _header(Color accent) {
-    final initials = _initials(patient.name);
+  Widget _header() {
     return Row(
       children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [accent, accent.withValues(alpha: 0.65)],
-              begin: AlignmentDirectional.topStart,
-              end: AlignmentDirectional.bottomEnd,
-            ),
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [
-              BoxShadow(
-                color: accent.withValues(alpha: 0.30),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          alignment: Alignment.center,
-          child: initials.isEmpty
-              ? Icon(
-                  patient.pregnant
-                      ? Icons.pregnant_woman_rounded
-                      : Icons.person_outline_rounded,
-                  color: Colors.white,
-                  size: 25,
-                )
-              : Text(
-                  initials,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-        ),
-        const SizedBox(width: 11),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,7 +107,7 @@ class ObgynPatientSummaryCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: _ink,
+                  color: Colors.white,
                   fontSize: 16,
                   fontWeight: FontWeight.w900,
                   height: 1.2,
@@ -173,13 +119,12 @@ class ObgynPatientSummaryCard extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   if (patient.age.trim().isNotEmpty)
-                    _meta(Icons.cake_rounded, '${patient.age} yrs', _amber),
+                    _meta(Icons.cake_rounded, '${patient.age} yrs'),
                   if (patient.bloodGroup.trim().isNotEmpty)
-                    _meta(Icons.bloodtype_rounded, patient.bloodGroup, _red),
+                    _meta(Icons.bloodtype_rounded, patient.bloodGroup),
                   _meta(
                     Icons.calendar_month_rounded,
                     _formatDate(patient.createdAt),
-                    _violet,
                   ),
                 ],
               ),
@@ -189,22 +134,22 @@ class ObgynPatientSummaryCard extends StatelessWidget {
         if (showChevron)
           Icon(
             Icons.arrow_forward_ios_rounded,
-            color: accent.withValues(alpha: 0.6),
+            color: Colors.white.withValues(alpha: 0.7),
             size: 15,
           ),
       ],
     );
   }
 
-  Widget _meta(IconData icon, String text, Color color) => Row(
+  Widget _meta(IconData icon, String text) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 13, color: color),
+      Icon(icon, size: 13, color: _rosePale),
       const SizedBox(width: 3),
       Text(
         text,
-        style: const TextStyle(
-          color: _muted,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.88),
           fontSize: 11,
           fontWeight: FontWeight.w700,
         ),
@@ -230,32 +175,34 @@ class ObgynPatientSummaryCard extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
-        _tag(status.$1, status.$2, null),
-        if (age != null)
-          _tag('${age.$1}w ${age.$2}d', _rose, Icons.timelapse_rounded),
+        _tag(status.$1, null),
+        if (age != null) _tag('${age.$1}w ${age.$2}d', Icons.timelapse_rounded),
         if (edd != null)
-          _tag('EDD ${_formatDate(edd)}', _teal, Icons.event_available_rounded),
+          _tag('EDD ${_formatDate(edd)}', Icons.event_available_rounded),
       ],
     );
   }
 
-  Widget _tag(String label, Color color, IconData? icon) => Container(
+  Widget _tag(String label, IconData? icon) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
     decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.12),
+      color: Colors.white.withValues(alpha: 0.16),
       borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: color.withValues(alpha: 0.28)),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null)
-          Icon(icon, size: 13, color: color)
+          Icon(icon, size: 13, color: Colors.white)
         else
           Container(
             width: 6,
             height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            decoration: const BoxDecoration(
+              color: _rosePale,
+              shape: BoxShape.circle,
+            ),
           ),
         const SizedBox(width: 5),
         Flexible(
@@ -263,8 +210,8 @@ class ObgynPatientSummaryCard extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: color,
+            style: const TextStyle(
+              color: Colors.white,
               fontSize: 11,
               fontWeight: FontWeight.w800,
             ),
@@ -281,30 +228,19 @@ class ObgynPatientSummaryCard extends StatelessWidget {
       child: LinearProgressIndicator(
         value: value,
         minHeight: 6,
-        backgroundColor: _rose.withValues(alpha: 0.12),
-        valueColor: const AlwaysStoppedAnimation(_rose),
+        backgroundColor: Colors.white.withValues(alpha: 0.22),
+        valueColor: const AlwaysStoppedAnimation(Color(0xFFFFD166)),
       ),
     );
   }
 
   (String, Color) _visitStatus(String visitType) => switch (visitType) {
-    'Antenatal' => ('متابعة حمل · Antenatal', _rose),
-    'Gynecology' => ('كشف نساء · Gynecology', _violet),
-    'Postnatal' => ('ما بعد الولادة · Postnatal', _teal),
-    'Fertility' => ('تأخر الإنجاب · Fertility', _amber),
-    _ => ('زيارة نسائية', const Color(0xFF64748B)),
+    'Antenatal' => ('متابعة حمل · Antenatal', Colors.white),
+    'Gynecology' => ('كشف نساء · Gynecology', Colors.white),
+    'Postnatal' => ('ما بعد الولادة · Postnatal', Colors.white),
+    'Fertility' => ('تأخر الإنجاب · Fertility', Colors.white),
+    _ => ('زيارة نسائية', Colors.white),
   };
-
-  String _initials(String name) {
-    final parts = name
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((part) => part.isNotEmpty)
-        .take(2)
-        .toList(growable: false);
-    if (parts.isEmpty) return '';
-    return parts.map((part) => part.substring(0, 1)).join();
-  }
 
   String _formatDate(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}/'

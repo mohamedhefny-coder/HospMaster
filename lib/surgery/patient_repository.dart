@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:hospmaster/auth/service_access.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'department_schedule.dart';
@@ -133,8 +134,12 @@ class SurgeryPatientRepository {
       RegExp(r'[^A-Za-z0-9_-]'),
       '_',
     );
+    final service = HospService.serviceKeyForDepartment(department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
     final path =
-        'patients/$safeDepartment/${DateTime.now().microsecondsSinceEpoch}_$safeName';
+        'workspaces/$workspaceId/patients/$safeDepartment/${DateTime.now().microsecondsSinceEpoch}_$safeName';
 
     await _client.storage
         .from(_bucketName)

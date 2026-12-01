@@ -96,6 +96,13 @@ approves them. Run, in the SQL editor:
 5. [`20261127_custom_field_options.sql`](supabase/migrations/20261127_custom_field_options.sql)
    stores items added to the surgery patient form lists (diagnosis, doctor,
    signs, labs, ...) so they appear for every later patient.
+6. [`20261203_service_workspaces.sql`](supabase/migrations/20261203_service_workspaces.sql)
+   creates a generated code for each service workspace and scopes patient data,
+   lists, custom options and uploaded files to that code. When approving a
+   request, choose a new independent code or an existing code to share data.
+   Existing subscribers and records stay together in a legacy workspace. Run
+   this after all preceding SQL migrations in `supabase/migrations`, and before
+   deploying the updated app.
 
 Create the first admin by flagging an existing account:
 

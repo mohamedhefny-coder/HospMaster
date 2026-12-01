@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/auth/account_button.dart';
+import 'package:hospmaster/auth/service_access.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'custom_field_options.dart';
@@ -721,6 +722,9 @@ class PatientDetailsPage extends StatefulWidget {
 }
 
 class _PatientDetailsPageState extends State<PatientDetailsPage> {
+  String get _serviceKey =>
+      HospService.serviceKeyForDepartment(widget.department);
+
   static const List<String> _signOptions = [
     'Fever',
     'Tachycardia',
@@ -1169,7 +1173,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     }
 
     _syncStoredOptions();
-    CustomFieldOptions.instance.load().then((_) {
+    CustomFieldOptions.instance.load(_serviceKey).then((_) {
       if (!mounted) return;
       setState(_syncStoredOptions);
     });
@@ -1179,7 +1183,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   void _syncStoredOptions() {
     final store = CustomFieldOptions.instance;
     void merge(String field, List<String> base, List<String> custom) {
-      for (final value in store.of(field)) {
+      for (final value in store.of(_serviceKey, field)) {
         if (!base.contains(value) && !custom.contains(value)) {
           custom.add(value);
         }
@@ -1212,7 +1216,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     String option,
   ) {
     if (!customOptions.contains(option)) customOptions.add(option);
-    CustomFieldOptions.instance.add(field, option);
+    CustomFieldOptions.instance.add(_serviceKey, field, option);
   }
 
   List<String> _optionsWithCustom(

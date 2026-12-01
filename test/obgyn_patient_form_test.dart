@@ -82,38 +82,40 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('complaint-1-none')));
       await tester.pumpAndSettle();
-      expect(find.text('Pelvic pain'), findsOneWidget);
-      expect(find.text('Reduced fetal movement'), findsNothing);
+      expect(find.text('ألم في الحوض'), findsOneWidget);
+      expect(find.text('قلة حركة الجنين'), findsNothing);
 
-      await tester.ensureVisible(find.text('Enter a complaint manually'));
-      await tester.tap(find.text('Enter a complaint manually'));
+      await tester.ensureVisible(find.text('كتابة شكوى يدويًا'));
+      await tester.tap(find.text('كتابة شكوى يدويًا'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(
-        find.widgetWithText(TextFormField, 'Enter complaint'),
+        find.widgetWithText(TextFormField, 'اكتب الشكوى'),
       );
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Enter complaint'),
+        find.widgetWithText(TextFormField, 'اكتب الشكوى'),
         'Unlisted complaint',
       );
-      final bloodPressureField = find.widgetWithText(
-        TextFormField,
-        'Blood pressure (systolic/diastolic)',
+      final systolicField = find.widgetWithText(TextFormField, 'الانقباضي');
+      await tester.ensureVisible(systolicField);
+      await tester.enterText(systolicField, '120');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'الانبساطي'),
+        '80',
       );
-      await tester.ensureVisible(bloodPressureField);
-      await tester.enterText(bloodPressureField, '120/80');
       final drugHistoryField = find.widgetWithText(
         TextFormField,
-        'Drug history',
+        'التاريخ الدوائي',
       );
       await tester.ensureVisible(drugHistoryField);
       await tester.enterText(drugHistoryField, 'Iron supplement');
       final operativeHistoryField = find.widgetWithText(
         TextFormField,
-        'Operative history',
+        'التاريخ الجراحي',
       );
       await tester.ensureVisible(operativeHistoryField);
       await tester.enterText(operativeHistoryField, 'Previous C-section');
-      await tester.tap(find.text('Save patient file'));
+      await tester.ensureVisible(find.text('حفظ ملف المريضة'));
+      await tester.tap(find.text('حفظ ملف المريضة'));
       await tester.pumpAndSettle();
 
       expect(result?.name, 'Salma Ahmed');
@@ -123,6 +125,123 @@ void main() {
       expect(result?.operativeHistory, 'Previous C-section');
     },
   );
+
+  testWidgets(
+    'pregnancy reveals the antenatal card and fills the first visit',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      ClinicPatient? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: FilledButton(
+                onPressed: () async {
+                  result = await Navigator.of(context).push<ClinicPatient>(
+                    MaterialPageRoute(
+                      builder: (_) => const ObgynPatientFormPage(),
+                    ),
+                  );
+                },
+                child: const Text('Open form'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open form'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, 'Salma Ahmed');
+
+      expect(find.text('متابعة الحمل'), findsNothing);
+      await tester.ensureVisible(find.text('حامل حالياً'));
+      await tester.tap(find.text('حامل حالياً'));
+      await tester.pumpAndSettle();
+      expect(find.text('متابعة الحمل'), findsOneWidget);
+
+      final fundal = find.widgetWithText(TextFormField, 'ارتفاع الرحم (سم)');
+      await tester.ensureVisible(fundal);
+      await tester.enterText(fundal, '22');
+      await tester.ensureVisible(find.text('حفظ ملف المريضة'));
+      await tester.tap(find.text('حفظ ملف المريضة'));
+      await tester.pumpAndSettle();
+
+      expect(result?.pregnant, isTrue);
+      expect(result?.intake?.visit?.fundalHeight, 22);
+      expect(result?.intake?.scan, isNull);
+    },
+  );
+
+  testWidgets('history items and drugs are remembered as suggestions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    ClinicPatient? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () async {
+                result = await Navigator.of(context).push<ClinicPatient>(
+                  MaterialPageRoute(
+                    builder: (_) => const ObgynPatientFormPage(),
+                  ),
+                );
+              },
+              child: const Text('Open form'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open form'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'الاسم *'),
+      'Dina',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'العنوان'),
+      'Cairo',
+    );
+
+    await tester.ensureVisible(find.byTooltip('إضافة عنصر جديد'));
+    await tester.tap(find.byTooltip('إضافة عنصر جديد'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'فقر دم منجلي');
+    await tester.tap(find.text('إضافة').last);
+    await tester.pumpAndSettle();
+    expect(find.text('فقر دم منجلي'), findsOneWidget);
+
+    final drugs = find.widgetWithText(TextFormField, 'التاريخ الدوائي');
+    await tester.ensureVisible(drugs);
+    await tester.enterText(drugs, 'Folic acid, Ferrous sulfate');
+    await tester.ensureVisible(find.text('حفظ ملف المريضة'));
+    await tester.tap(find.text('حفظ ملف المريضة'));
+    await tester.pumpAndSettle();
+
+    expect(result?.address, 'Cairo');
+    expect(result?.history, contains('فقر دم منجلي'));
+    expect(result?.drugHistory, 'Folic acid, Ferrous sulfate');
+
+    // A new form suggests what was typed before.
+    await tester.tap(find.text('Open form'));
+    await tester.pumpAndSettle();
+    final newDrugs = find.widgetWithText(TextFormField, 'التاريخ الدوائي');
+    await tester.ensureVisible(newDrugs);
+    await tester.enterText(newDrugs, 'Folic acid, fer');
+    await tester.pumpAndSettle();
+    expect(find.text('Ferrous sulfate'), findsOneWidget);
+    await tester.tap(find.text('Ferrous sulfate'));
+    await tester.pumpAndSettle();
+    expect(find.text('Folic acid, Ferrous sulfate، '), findsOneWidget);
+  });
 
   testWidgets('a new complaint is added to the visit-specific list', (
     tester,
@@ -155,29 +274,30 @@ void main() {
     await tester.tap(find.text('Open form'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).first, 'Salma Ahmed');
-    await tester.ensureVisible(find.text('Gynecology'));
-    await tester.tap(find.text('Gynecology'));
+    await tester.ensureVisible(find.text('كشف نساء'));
+    await tester.tap(find.text('كشف نساء'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const ValueKey('complaint-1-none')));
     await tester.tap(find.byKey(const ValueKey('complaint-1-none')));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Add new complaint'));
-    await tester.tap(find.text('Add new complaint'));
+    await tester.ensureVisible(find.text('إضافة شكوى جديدة'));
+    await tester.tap(find.text('إضافة شكوى جديدة'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Chronic pelvic pain');
-    await tester.tap(find.text('Add').last);
+    await tester.tap(find.text('إضافة').last);
     await tester.pumpAndSettle();
     expect(find.text('Chronic pelvic pain'), findsOneWidget);
 
-    await tester.tap(find.text('Save patient file'));
+    await tester.ensureVisible(find.text('حفظ ملف المريضة'));
+    await tester.tap(find.text('حفظ ملف المريضة'));
     await tester.pumpAndSettle();
     expect(result?.complaint, 'Chronic pelvic pain');
 
     await tester.tap(find.text('Open form'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Gynecology'));
-    await tester.tap(find.text('Gynecology'));
+    await tester.ensureVisible(find.text('كشف نساء'));
+    await tester.tap(find.text('كشف نساء'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const ValueKey('complaint-1-none')));
     await tester.tap(find.byKey(const ValueKey('complaint-1-none')));

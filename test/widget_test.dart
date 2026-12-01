@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hospmaster/main.dart';
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/clinic/obgyn_intake.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
+import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
+import 'package:hospmaster/clinic/obgyn_records.dart';
 import 'package:hospmaster/surgery/department_schedule.dart';
 import 'package:hospmaster/surgery/oncology_surgery_page.dart';
 import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
@@ -517,9 +520,9 @@ void main() {
     await tester.tap(find.byTooltip('Add patient'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save patient file'));
+    await tester.tap(find.text('حفظ ملف المريضة'));
     await tester.pumpAndSettle();
-    expect(find.text('This field is required'), findsOneWidget);
+    expect(find.text('هذا الحقل مطلوب'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).first, 'Salma Ali');
     final ageField = find.byType(TextFormField).at(1);
@@ -528,7 +531,10 @@ void main() {
     final phoneField = find.byType(TextFormField).at(2);
     await tester.ensureVisible(phoneField);
     await tester.enterText(phoneField, '01012345678');
-    final drugHistoryField = find.widgetWithText(TextFormField, 'Drug history');
+    final drugHistoryField = find.widgetWithText(
+      TextFormField,
+      'التاريخ الدوائي',
+    );
     await tester.scrollUntilVisible(
       drugHistoryField,
       300,
@@ -537,7 +543,7 @@ void main() {
     await tester.enterText(drugHistoryField, 'Iron and folic acid');
     final operativeHistoryField = find.widgetWithText(
       TextFormField,
-      'Operative history',
+      'التاريخ الجراحي',
     );
     await tester.scrollUntilVisible(
       operativeHistoryField,
@@ -545,7 +551,12 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.enterText(operativeHistoryField, 'Appendectomy');
-    await tester.tap(find.text('Save patient file'));
+    await tester.scrollUntilVisible(
+      find.text('حفظ ملف المريضة'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('حفظ ملف المريضة'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Salma Ali'), findsOneWidget);
@@ -703,7 +714,7 @@ void main() {
     final phoneField = find.byType(TextFormField).at(2);
     await tester.ensureVisible(phoneField);
     await tester.enterText(phoneField, '+201012345678');
-    await tester.tap(find.text('Save patient file'));
+    await tester.tap(find.text('حفظ ملف المريضة'));
     await tester.pumpAndSettle();
 
     expect(repository.savedPatients, hasLength(1));
@@ -721,6 +732,182 @@ void main() {
     await tester.ensureVisible(find.text('الصور · Photos'));
     expect(find.text('إضافة'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shows follow-up visits and the antenatal card', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repository = _FakeObgynPatientRepository([]);
+    final patient = ClinicPatient(
+      id: 'p1',
+      name: 'Sara',
+      visitType: 'Antenatal',
+      pregnant: true,
+      lmp: DateTime(
+        DateTime.now().year,
+        DateTime.now().month,
+        DateTime.now().day - 100,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ObgynPatientProfilePage(patient: patient, repository: repository),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('سجل الزيارات · Visits (0)'), findsOneWidget);
+    expect(find.text('متابعة الحمل · Antenatal card'), findsOneWidget);
+    expect(find.text('السونار · Ultrasound (0)'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('زيارة'));
+    await tester.tap(find.text('زيارة'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'الضغط · BP'),
+      '120/80',
+    );
+    await tester.tap(find.text('حفظ · Save'));
+    await tester.pumpAndSettle();
+
+    expect(repository.visits, hasLength(1));
+    expect(repository.visits.single.gestationalDays, 100);
+    expect(find.text('سجل الزيارات · Visits (1)'), findsOneWidget);
+    expect(find.text('120/80'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('deleting a patient removes the file and closes the profile', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final patient = ClinicPatient(
+      id: 'p1',
+      name: 'Sara',
+      visitType: 'Gynecology',
+    );
+    final repository = _FakeObgynPatientRepository([patient]);
+    ClinicPatient? deleted;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ObgynPatientProfilePage(
+                    patient: patient,
+                    repository: repository,
+                    onPatientDeleted: (value) => deleted = value,
+                  ),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('المزيد'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('حذف الملف'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('حذف نهائيًا'));
+    await tester.pumpAndSettle();
+
+    expect(repository.deletedPatients, ['p1']);
+    expect(deleted?.id, 'p1');
+    expect(find.byType(ObgynPatientProfilePage), findsNothing);
+  });
+
+  testWidgets('a prescription can be created and sent through WhatsApp', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repository = _FakeObgynPatientRepository([]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ObgynPatientProfilePage(
+          patient: ClinicPatient(
+            id: 'p1',
+            name: 'Sara',
+            phone: '01012345678',
+            visitType: 'Gynecology',
+          ),
+          repository: repository,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('كتابة روشتة'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'الدواء · Drug'),
+      'Folic acid',
+    );
+    await tester.tap(find.text('إنشاء الروشتة'));
+    await tester.pumpAndSettle();
+
+    // The PDF is rendered with real asynchronous work (fonts, document save).
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 2)),
+    );
+    await tester.pump();
+    expect(find.text('إرسال على واتساب'), findsOneWidget);
+
+    await tester.tap(find.text('إرسال على واتساب'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pump();
+
+    expect(repository.documents.keys.single, startsWith('documents/p1/'));
+  });
+
+  testWidgets('intake saves the first visit and an ultrasound scan', (
+    WidgetTester tester,
+  ) async {
+    final repository = _FakeObgynPatientRepository([]);
+    final draft = ClinicPatient(
+      name: 'Sara',
+      pregnant: true,
+      intake: ObgynIntake(
+        visit: ObgynVisit(
+          patientId: '',
+          visitDate: DateTime(2026, 12, 1),
+          visitType: 'Antenatal',
+          fundalHeight: 22,
+        ),
+        scan: ObgynUltrasound(
+          patientId: '',
+          scanDate: DateTime(2026, 12, 1),
+          efw: 480,
+        ),
+      ),
+    );
+
+    final (saved, warning) = await saveObgynIntake(repository, draft);
+
+    expect(warning, isNull);
+    expect(saved.id, 'saved-patient');
+    expect(repository.visits.single.patientId, 'saved-patient');
+    expect(repository.visits.single.fundalHeight, 22);
+    expect(repository.scans.single.patientId, 'saved-patient');
+    expect(repository.scans.single.efw, 480);
   });
 
   testWidgets('shows a sign-in button that opens the auth page', (
@@ -1159,6 +1346,72 @@ class _FakeObgynPatientRepository implements ObgynPatientRepository {
 
   @override
   Future<void> removeImages(List<String> paths) async {}
+
+  final List<ObgynVisit> visits = [];
+  final List<ObgynUltrasound> scans = [];
+
+  @override
+  Future<List<ObgynVisit>> fetchVisits(String patientId) async => [
+    for (final visit in visits)
+      if (visit.patientId == patientId) visit,
+  ];
+
+  @override
+  Future<ObgynVisit> addVisit(ObgynVisit visit) async {
+    final saved = ObgynVisit.fromJson({
+      ...visit.toJson(),
+      'id': 'visit-${visits.length + 1}',
+    });
+    visits.add(saved);
+    return saved;
+  }
+
+  @override
+  Future<void> deleteVisit(String visitId) async =>
+      visits.removeWhere((visit) => visit.id == visitId);
+
+  @override
+  Future<List<ObgynUltrasound>> fetchUltrasounds(String patientId) async => [
+    for (final scan in scans)
+      if (scan.patientId == patientId) scan,
+  ];
+
+  @override
+  Future<ObgynUltrasound> addUltrasound(ObgynUltrasound scan) async {
+    final saved = ObgynUltrasound.fromJson({
+      ...scan.toJson(),
+      'id': 'scan-${scans.length + 1}',
+    });
+    scans.add(saved);
+    return saved;
+  }
+
+  @override
+  Future<void> deleteUltrasound(ObgynUltrasound scan) async =>
+      scans.removeWhere((item) => item.id == scan.id);
+
+  final List<String> deletedPatients = [];
+  final Map<String, Uint8List> documents = {};
+
+  @override
+  Future<void> deletePatient(ClinicPatient patient) async {
+    deletedPatients.add(patient.id ?? '');
+    patients.removeWhere((item) => item.id == patient.id);
+  }
+
+  @override
+  Future<String> uploadDocument(
+    String patientId,
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    final path = 'documents/$patientId/$fileName';
+    documents[path] = bytes;
+    return path;
+  }
+
+  @override
+  Future<String> documentUrl(String path) async => 'https://example.test/$path';
 }
 
 class _FakePatientRepository extends SurgeryPatientRepository {

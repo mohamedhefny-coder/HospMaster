@@ -63,6 +63,37 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     return null;
   }
 
+  Future<void> _approveRequest(ServiceAccessEntry entry) async {
+    final service = entry.service;
+    if (service == null) return;
+    try {
+      final workspaces = await _repository.listWorkspaces(service);
+      if (!mounted) return;
+      final selected = await showDialog<String>(
+        context: context,
+        builder: (context) => _WorkspacePickerDialog(
+          isArabic: widget.isArabic,
+          service: service,
+          workspaces: workspaces,
+        ),
+      );
+      if (selected == null || !mounted) return;
+      await _run(
+        () => _repository.approve(
+          entry.id,
+          workspaceId: selected == _WorkspacePickerDialog.newWorkspace
+              ? null
+              : selected,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(accessErrorMessage(e, widget.isArabic))),
+      );
+    }
+  }
+
   Future<bool> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
     try {
@@ -191,14 +222,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                   IconButton(
                     tooltip: tr('قبول', 'Approve'),
                     color: const Color(0xFF15803D),
-                    onPressed: _busy
-                        ? null
-                        : () => _run(
-                            () => _repository.setStatus(
-                              entry.id,
-                              AccessStatus.approved,
-                            ),
-                          ),
+                    onPressed: _busy ? null : () => _approveRequest(entry),
                     icon: const Icon(Icons.check_circle_outline),
                   ),
                   IconButton(
@@ -269,22 +293,22 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                           ),
                           PopupMenuButton<String>(
                             enabled: !_busy,
-                            onSelected: (value) => _run(() async {
-                              switch (value) {
-                                case 'approve':
-                                  await _repository.setStatus(
-                                    entry.id,
-                                    AccessStatus.approved,
-                                  );
-                                case 'reject':
+                            onSelected: (value) {
+                              if (value == 'approve') {
+                                _approveRequest(entry);
+                                return;
+                              }
+                              _run(() async {
+                                if (value == 'reject') {
                                   await _repository.setStatus(
                                     entry.id,
                                     AccessStatus.rejected,
                                   );
-                                case 'delete':
+                                } else {
                                   await _repository.remove(entry.id);
-                              }
-                            }),
+                                }
+                              });
+                            },
                             itemBuilder: (_) => [
                               if (entry.status != AccessStatus.approved)
                                 PopupMenuItem(
@@ -349,6 +373,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
               dense: true,
               title: Text(entry.email, textDirection: TextDirection.ltr),
               subtitle: Text(
+                '${tr('الكود', 'Code')}: ${entry.workspaceCode ?? tr('غير محدد', 'Not assigned')} · '
                 '${tr('آخر ظهور', 'Last seen')}: ${formatLastSeen(_lastSeen(entry.email), widget.isArabic)}',
               ),
             ),
@@ -363,6 +388,84 @@ class _NewUser {
 
   final String email;
   final Set<HospService> services;
+}
+
+class _WorkspacePickerDialog extends StatefulWidget {
+  const _WorkspacePickerDialog({
+    required this.isArabic,
+    required this.service,
+    required this.workspaces,
+  });
+
+  static const newWorkspace = 'new';
+
+  final bool isArabic;
+  final HospService service;
+  final List<ServiceWorkspace> workspaces;
+
+  @override
+  State<_WorkspacePickerDialog> createState() => _WorkspacePickerDialogState();
+}
+
+class _WorkspacePickerDialogState extends State<_WorkspacePickerDialog> {
+  late String _selected = _WorkspacePickerDialog.newWorkspace;
+
+  String tr(String ar, String en) => widget.isArabic ? ar : en;
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
+    child: AlertDialog(
+      title: Text(
+        '${widget.service.label(widget.isArabic)} · '
+        '${tr('تحديد مساحة الخدمة', 'Choose service workspace')}',
+      ),
+      content: SingleChildScrollView(
+        child: RadioGroup<String>(
+          groupValue: _selected,
+          onChanged: (value) {
+            if (value != null) setState(() => _selected = value);
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioListTile<String>(
+                value: _WorkspacePickerDialog.newWorkspace,
+                title: Text(tr('إنشاء كود مستقل جديد', 'Create a new code')),
+                subtitle: Text(
+                  tr(
+                    'لن يرى المستخدم بيانات الأكواد الأخرى.',
+                    'The user will not see data from other codes.',
+                  ),
+                ),
+              ),
+              for (final workspace in widget.workspaces)
+                RadioListTile<String>(
+                  value: workspace.id,
+                  title: Text(
+                    '${tr('الانضمام إلى الكود', 'Join code')} ${workspace.code}',
+                    textDirection: TextDirection.ltr,
+                  ),
+                  subtitle: workspace.isLegacy
+                      ? Text(tr('المجموعة الحالية', 'Current group'))
+                      : null,
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('إلغاء', 'Cancel')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _selected),
+          child: Text(tr('اعتماد', 'Approve')),
+        ),
+      ],
+    ),
+  );
 }
 
 class _AddUserDialog extends StatefulWidget {

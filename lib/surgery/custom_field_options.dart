@@ -12,31 +12,56 @@ class CustomFieldOptions {
   static const String _table = 'custom_field_options';
 
   final Map<String, List<String>> _options = {};
-  Future<void>? _loading;
+  final Map<String, Future<void>> _loading = {};
+  final Map<String, String> _workspaceIds = {};
 
-  List<String> of(String field) =>
-      List.unmodifiable(_options[field] ?? const <String>[]);
+  List<String> of(String service, String field) => List.unmodifiable(
+    _options[_key(service, _workspaceIds[service] ?? 'guest', field)] ??
+        const <String>[],
+  );
 
-  /// Loads the saved items once; a failed load is retried on the next call.
-  Future<void> load() {
-    return _loading ??= _fetch().catchError((_) {
-      _loading = null;
-    });
+  /// Loads options for the signed-in user's workspace.
+  Future<void> load(String service) {
+    if (!SurgerySupabaseConfig.isConfigured) return Future<void>.value();
+    return _loading[service] ??= _fetch(
+      service,
+    ).catchError((_) {}).whenComplete(() => _loading.remove(service));
   }
 
-  Future<void> _fetch() async {
+  Future<void> _fetch(String service) async {
     if (!SurgerySupabaseConfig.isConfigured) return;
-    final rows = await Supabase.instance.client
+    final client = Supabase.instance.client;
+    final workspace = await client.rpc(
+      'current_workspace_id',
+      params: {'p_service': service},
+    );
+    if (workspace is! String || workspace.isEmpty) {
+      throw StateError('No workspace is available for service $service.');
+    }
+    _workspaceIds[service] = workspace;
+    final rows = await client
         .from(_table)
         .select('field, value')
+        .eq('service', service)
         .order('created_at');
     for (final row in rows) {
-      _remember(row['field'] as String, row['value'] as String);
+      _remember(
+        service,
+        workspace,
+        row['field'] as String,
+        row['value'] as String,
+      );
     }
   }
 
-  bool _remember(String field, String value) {
-    final list = _options.putIfAbsent(field, () => []);
+  String _key(String service, String workspace, String field) =>
+      '$service\u0000$workspace\u0000$field';
+
+  bool _remember(String service, String workspace, String field, String value) {
+    final list = _options.putIfAbsent(
+      _key(service, workspace, field),
+      () => [],
+    );
     final key = value.toLowerCase();
     if (list.any((option) => option.toLowerCase() == key)) return false;
     list.add(value);
@@ -44,14 +69,18 @@ class CustomFieldOptions {
   }
 
   /// Makes [value] available right away and saves it for later sessions.
-  Future<void> add(String field, String value) async {
+  Future<void> add(String service, String field, String value) async {
     final text = value.trim();
-    if (text.isEmpty || !_remember(field, text)) return;
+    if (text.isEmpty) return;
+    await load(service);
+    final workspace = _workspaceIds[service] ?? 'guest';
+    if (!_remember(service, workspace, field, text)) return;
     if (!SurgerySupabaseConfig.isConfigured) return;
     try {
       await Supabase.instance.client.from(_table).insert({
         'field': field,
         'value': text,
+        'service': service,
       });
     } catch (_) {
       // Kept in memory for this session if the table is missing or the

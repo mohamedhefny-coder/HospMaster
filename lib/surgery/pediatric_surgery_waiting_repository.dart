@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:hospmaster/auth/service_access.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 // Doctor names are matched by exact string; data may hold "د.أحمد" or "د. أحمد".
@@ -149,7 +150,14 @@ class PediatricSurgeryWaitingRepository {
     String contentType,
   ) async {
     final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final path = 'patients/${DateTime.now().microsecondsSinceEpoch}_$safeName';
+    final service = listId == null
+        ? 'pediatric_surgery'
+        : 'other_waiting_lists';
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final path =
+        'workspaces/$workspaceId/patients/${DateTime.now().microsecondsSinceEpoch}_$safeName';
     await _client.storage
         .from(_imagesBucket)
         .uploadBinary(

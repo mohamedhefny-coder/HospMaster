@@ -48,6 +48,28 @@ void main() {
       expect(access.approved, {HospService.pediatricSurgery});
     });
 
+    test('approved access retains its assigned workspace code', () {
+      final access = ServiceAccess.forUser(
+        [
+          ServiceAccessEntry.fromRow({
+            'id': 'grouped-obgyn',
+            'user_id': 'u1',
+            'email': 'doc@example.com',
+            'service': 'obgyn_clinic',
+            'status': 'approved',
+            'workspace_id': 'workspace-1',
+            'service_workspaces': {'code': 'HM-ABC123'},
+          }),
+        ],
+        isAdmin: false,
+        userId: 'u1',
+        email: 'doc@example.com',
+      );
+
+      expect(access.workspaceIds[HospService.obgynClinic], 'workspace-1');
+      expect(access.workspaceCodes[HospService.obgynClinic], 'HM-ABC123');
+    });
+
     test(
       'custom surgery departments are available as independent services',
       () {

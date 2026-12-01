@@ -8,6 +8,14 @@ const _whatsAppGreen = Color(0xFF25D366);
 String _primaryPhone(String phone) =>
     phone.split(RegExp(r'[,;\n]+')).first.trim();
 
+/// WhatsApp needs the country code; Egyptian mobiles are often saved locally.
+String _whatsAppNumber(String phone) {
+  final digits = _primaryPhone(phone).replaceAll(RegExp(r'[^0-9]'), '');
+  if (RegExp(r'^01[0125]\d{8}$').hasMatch(digits)) return '2$digits';
+  if (digits.startsWith('00')) return digits.substring(2);
+  return digits;
+}
+
 Future<void> callPhone(BuildContext context, String phone) async {
   final number = _primaryPhone(phone).replaceAll(RegExp(r'[^0-9+]'), '');
   if (number.isEmpty) return;
@@ -18,12 +26,16 @@ Future<void> callPhone(BuildContext context, String phone) async {
   );
 }
 
-Future<void> openWhatsApp(BuildContext context, String phone) async {
-  final number = _primaryPhone(phone).replaceAll(RegExp(r'[^0-9]'), '');
+Future<void> openWhatsApp(
+  BuildContext context,
+  String phone, {
+  String? message,
+}) async {
+  final number = _whatsAppNumber(phone);
   if (number.isEmpty) return;
   await _openExternal(
     context,
-    Uri.https('wa.me', '/$number'),
+    Uri.https('wa.me', '/$number', {'text': ?message}),
     'Unable to open WhatsApp',
   );
 }

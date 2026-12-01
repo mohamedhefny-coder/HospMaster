@@ -162,6 +162,13 @@ class HospService {
 
   static String customDepartmentKey(String id) => 'surgery_department_$id';
 
+  static String serviceKeyForDepartment(String department) {
+    for (final service in surgicalDepartments) {
+      if (service.departmentKey == department) return service.key;
+    }
+    return customDepartmentKey(department);
+  }
+
   factory HospService.customDepartment({
     required String id,
     required String name,
@@ -240,6 +247,8 @@ class ServiceAccessEntry {
     required this.status,
     this.userId,
     this.requestedAt,
+    this.workspaceId,
+    this.workspaceCode,
   });
 
   factory ServiceAccessEntry.fromRow(
@@ -256,6 +265,8 @@ class ServiceAccessEntry {
       ),
       status: AccessStatus.fromKey(row['status'] as String? ?? ''),
       requestedAt: DateTime.tryParse(row['requested_at'] as String? ?? ''),
+      workspaceId: row['workspace_id'] as String?,
+      workspaceCode: (row['service_workspaces'] as Map?)?['code'] as String?,
     );
   }
 
@@ -265,6 +276,30 @@ class ServiceAccessEntry {
   final HospService? service;
   final AccessStatus status;
   final DateTime? requestedAt;
+  final String? workspaceId;
+  final String? workspaceCode;
+}
+
+class ServiceWorkspace {
+  const ServiceWorkspace({
+    required this.id,
+    required this.service,
+    required this.code,
+    this.isLegacy = false,
+  });
+
+  factory ServiceWorkspace.fromRow(Map<String, dynamic> row) =>
+      ServiceWorkspace(
+        id: row['id'] as String,
+        service: row['service'] as String,
+        code: row['code'] as String,
+        isLegacy: row['is_legacy'] as bool? ?? false,
+      );
+
+  final String id;
+  final String service;
+  final String code;
+  final bool isLegacy;
 }
 
 /// A registered account as listed for admins.
@@ -315,6 +350,8 @@ class ServiceAccess {
     required this.isAdmin,
     required this.statuses,
     this.availableServices = HospService.values,
+    this.workspaceIds = const {},
+    this.workspaceCodes = const {},
   });
 
   factory ServiceAccess.forUser(
@@ -326,12 +363,22 @@ class ServiceAccess {
   }) {
     final mail = email?.toLowerCase();
     final statuses = <HospService, AccessStatus>{};
+    final workspaceIds = <HospService, String>{};
+    final workspaceCodes = <HospService, String>{};
     for (final entry in entries) {
       final service = entry.service;
       if (service == null) continue;
       final mine =
           (userId != null && entry.userId == userId) || entry.email == mail;
-      if (mine) statuses[service] = entry.status;
+      if (mine) {
+        statuses[service] = entry.status;
+        if (entry.status == AccessStatus.approved) {
+          if (entry.workspaceId case final id?) workspaceIds[service] = id;
+          if (entry.workspaceCode case final code?) {
+            workspaceCodes[service] = code;
+          }
+        }
+      }
     }
     final services = List<HospService>.unmodifiable(availableServices);
     if (isAdmin) {
@@ -343,12 +390,16 @@ class ServiceAccess {
       isAdmin: isAdmin,
       statuses: statuses,
       availableServices: services,
+      workspaceIds: workspaceIds,
+      workspaceCodes: workspaceCodes,
     );
   }
 
   final bool isAdmin;
   final Map<HospService, AccessStatus> statuses;
   final List<HospService> availableServices;
+  final Map<HospService, String> workspaceIds;
+  final Map<HospService, String> workspaceCodes;
 
   Set<HospService> get approved => {
     for (final entry in statuses.entries)
@@ -399,7 +450,7 @@ class ServiceAccessRepository {
   ) async {
     final rows = await _client
         .from(_table)
-        .select()
+        .select('*, service_workspaces(code)')
         .order('requested_at', ascending: false);
     return rows
         .map(
@@ -464,6 +515,10 @@ class ServiceAccessRepository {
   }
 
   Future<void> setStatus(String id, AccessStatus status) async {
+    if (status == AccessStatus.approved) {
+      await approve(id);
+      return;
+    }
     await _client
         .from(_table)
         .update({
@@ -482,31 +537,41 @@ class ServiceAccessRepository {
   /// sign up or sign in with that address.
   Future<void> grant(String email, Iterable<HospService> services) async {
     final mail = email.trim().toLowerCase();
-    final availableServices = await listServices();
-    final rows = await _client.from(_table).select().eq('email', mail);
-    final existing = rows
-        .map(
-          (row) => ServiceAccessEntry.fromRow(
-            Map<String, dynamic>.from(row as Map),
-            availableServices: availableServices,
-          ),
-        )
-        .toList();
     for (final service in services) {
-      final match = existing.where((entry) => entry.service == service);
-      if (match.isNotEmpty) {
-        if (match.first.status != AccessStatus.approved) {
-          await setStatus(match.first.id, AccessStatus.approved);
-        }
-      } else {
-        await _client.from(_table).insert({
-          'email': mail,
-          'service': service.key,
-          'status': 'approved',
-          'decided_at': DateTime.now().toUtc().toIso8601String(),
-          'decided_by': _user?.id,
-        });
-      }
+      await _client.rpc(
+        'admin_grant_service',
+        params: {'p_email': mail, 'p_service': service.key},
+      );
     }
+  }
+
+  Future<void> approve(String id, {String? workspaceId}) async {
+    await _client.rpc(
+      'admin_resolve_service_access',
+      params: {'p_access_id': id, 'p_workspace_id': workspaceId},
+    );
+  }
+
+  Future<List<ServiceWorkspace>> listWorkspaces(HospService service) async {
+    final rows = await _client
+        .from('service_workspaces')
+        .select('id, service, code, is_legacy')
+        .eq('service', service.key)
+        .order('created_at');
+    return [
+      for (final row in rows)
+        ServiceWorkspace.fromRow(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  Future<String> currentWorkspaceId(String service) async {
+    final result = await _client.rpc(
+      'current_workspace_id',
+      params: {'p_service': service},
+    );
+    if (result is! String || result.isEmpty) {
+      throw StateError('No workspace is available for service $service.');
+    }
+    return result;
   }
 }

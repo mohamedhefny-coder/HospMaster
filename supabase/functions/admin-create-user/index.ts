@@ -11,13 +11,27 @@ const corsHeaders = {
     'authorization, x-client-info, apikey, content-type',
 };
 
-const allowedServices = [
+const allowedServices = new Set([
   'general_surgery',
   'oncology_surgery',
   'pediatric_surgery',
+  'neurosurgery',
+  'orthopedic_surgery',
+  'urology_surgery',
+  'vascular_surgery',
+  'cardiothoracic_surgery',
+  'plastic_surgery',
+  'ent_surgery',
+  'ophthalmology_surgery',
+  'maxillofacial_surgery',
   'obgyn_clinic',
   'pediatrics_clinic',
-];
+  'other_waiting_lists',
+]);
+
+const isAllowedService = (service: string) =>
+  allowedServices.has(service) ||
+  /^surgery_department_[0-9a-f-]{36}$/i.test(service);
 
 function json(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -57,7 +71,7 @@ Deno.serve(async (req) => {
   if (password.length < 6) {
     return json({ error: 'Password must be at least 6 characters.' }, 400);
   }
-  if (services.length === 0 || services.some((s) => !allowedServices.includes(s))) {
+  if (services.length === 0 || services.some((s) => !isAllowedService(s))) {
     return json({ error: 'Pick at least one valid service.' }, 400);
   }
 
@@ -74,7 +88,7 @@ Deno.serve(async (req) => {
   // The email may already have rows (pre-approved or requested earlier).
   const { data: existing, error: selectError } = await admin
     .from('service_access')
-    .select('id, service')
+    .select('id, service, status, workspace_id')
     .eq('email', email);
   if (selectError) return json({ error: selectError.message }, 500);
 
@@ -83,14 +97,37 @@ Deno.serve(async (req) => {
     decided_at: new Date().toISOString(),
     decided_by: caller.user.id,
   };
-  const known = new Map((existing ?? []).map((row) => [row.service, row.id]));
+  const known = new Map((existing ?? []).map((row) => [row.service, row]));
   for (const service of services) {
-    const id = known.get(service);
-    const result = id
-      ? await admin.from('service_access').update({ ...decision, user_id: userId }).eq('id', id)
-      : await admin
+    const row = known.get(service);
+    let workspaceId =
+      row?.status === 'approved' ? row.workspace_id : null;
+    if (!workspaceId) {
+      const workspace = await admin
+        .from('service_workspaces')
+        .insert({ service, created_by: caller.user.id })
+        .select('id')
+        .single();
+      if (workspace.error || !workspace.data) {
+        return json({
+          error: workspace.error?.message ?? 'Could not create service workspace.',
+        }, 500);
+      }
+      workspaceId = workspace.data.id;
+    }
+
+    const result = row
+      ? await admin
           .from('service_access')
-          .insert({ ...decision, user_id: userId, email, service });
+          .update({ ...decision, user_id: userId, workspace_id: workspaceId })
+          .eq('id', row.id)
+      : await admin.from('service_access').insert({
+          ...decision,
+          user_id: userId,
+          email,
+          service,
+          workspace_id: workspaceId,
+        });
     if (result.error) return json({ error: result.error.message }, 500);
   }
 

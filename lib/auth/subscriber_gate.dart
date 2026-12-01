@@ -24,6 +24,13 @@ String accessErrorMessage(Object error, bool isArabic) {
     }
   }
   final text = error.toString();
+  if (text.contains('service_workspaces') ||
+      text.contains('admin_resolve_service_access') ||
+      text.contains('current_workspace_id')) {
+    return isArabic
+        ? 'ميزة أكواد مساحات الخدمة غير مفعلة. شغّل supabase/migrations/20261203_service_workspaces.sql في Supabase ثم أعد المحاولة.'
+        : 'Service workspace codes are not enabled. Run supabase/migrations/20261203_service_workspaces.sql in Supabase and try again.';
+  }
   if (text.contains('PGRST205') || text.contains('service_access')) {
     return isArabic
         ? 'جدول service_access غير موجود. شغّل ملف supabase/migrations/20261118_service_access.sql في Supabase ثم أعد المحاولة.'
@@ -288,7 +295,11 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
                     const Center(child: CircularProgressIndicator())
                   else
                     for (final service in access.availableServices)
-                      _serviceTile(service, access.statuses[service]),
+                      _serviceTile(
+                        service,
+                        access.statuses[service],
+                        access.workspaceCodes[service],
+                      ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(
@@ -318,12 +329,22 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
     );
   }
 
-  Widget _serviceTile(HospService service, AccessStatus? status) {
+  Widget _serviceTile(
+    HospService service,
+    AccessStatus? status,
+    String? workspaceCode,
+  ) {
     if (status != null) {
       return Card(
         child: ListTile(
           leading: Icon(service.icon),
           title: Text(service.label(widget.isArabic)),
+          subtitle: workspaceCode == null
+              ? null
+              : Text(
+                  '${tr('كود المشاركة', 'Workspace code')}: $workspaceCode',
+                  textDirection: TextDirection.ltr,
+                ),
           trailing: Text(
             status.label(widget.isArabic),
             style: TextStyle(

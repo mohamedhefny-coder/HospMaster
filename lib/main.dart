@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/auth/mode_selection_page.dart';
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/clinic/obgyn_intake.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
@@ -185,9 +186,6 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       _can(HospService.obgynClinic) || _can(HospService.pediatricsClinic);
   bool get _canMedicalParameters =>
       widget.services == null || isCurrentUserAdmin();
-  int get _waiting =>
-      _queue.where((entry) => entry.status == QueueStatus.waiting).length;
-
   String tr(String ar, String en) => _isArabic ? ar : en;
   TextDirection get _direction => _rtl ? TextDirection.rtl : TextDirection.ltr;
 
@@ -392,202 +390,14 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 900;
             return Scaffold(
-              body: Row(
+              body: Column(
                 children: [
-                  if (wide) _sidebar(),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        _header(wide),
-                        Expanded(child: _body(wide)),
-                      ],
-                    ),
-                  ),
+                  _header(wide),
+                  Expanded(child: _body(wide)),
                 ],
               ),
             );
           },
-        ),
-      ),
-    );
-  }
-
-  Widget _sidebar() {
-    return Container(
-      width: 258,
-      color: navy,
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: Color(0xFF19A7CE),
-                child: Text(
-                  'H',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'HospMaster',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    'HEALTHCARE OS',
-                    style: TextStyle(
-                      color: Color(0xFF8FAFC6),
-                      fontSize: 9,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 30),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF173B5A),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr('مستشفى الحياة التخصصي', 'Al Hayat Specialty Hospital'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  tr('العيادات الخارجية', 'Outpatient clinics'),
-                  style: const TextStyle(
-                    color: Color(0xFF9DB9CB),
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 17),
-          _navTile(
-            AppTab.overview,
-            Icons.grid_view_outlined,
-            tr('نظرة عامة', 'Overview'),
-          ),
-          if (_canClinics) ...[
-            _navTile(
-              AppTab.appointments,
-              Icons.calendar_month_outlined,
-              tr('المواعيد', 'Appointments'),
-            ),
-            _navTile(
-              AppTab.patients,
-              Icons.people_outline,
-              tr('المرضى', 'Patients'),
-            ),
-            _navTile(
-              AppTab.queue,
-              Icons.format_list_numbered,
-              tr('قائمة الانتظار', 'Waiting list'),
-              badge: _waiting,
-            ),
-          ],
-          const Spacer(),
-          const Divider(color: Color(0xFF244D6C)),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const CircleAvatar(
-              backgroundColor: Color(0xFF43B2D8),
-              child: Text(
-                'AS',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            title: Text(
-              _doctorName == null ? 'الطبيب' : 'د. $_doctorName',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            subtitle: Text(
-              tr('طبيب', 'Doctor'),
-              style: const TextStyle(color: Color(0xFF91B5CB), fontSize: 10),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _navTile(AppTab tab, IconData icon, String label, {int? badge}) {
-    final active = _tab == tab;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: active ? const Color(0xFF1A4A70) : Colors.transparent,
-        borderRadius: BorderRadius.circular(9),
-        child: InkWell(
-          onTap: () => setState(() => _tab = tab),
-          borderRadius: BorderRadius.circular(9),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 20,
-                  color: active ? Colors.white : const Color(0xFFAFC5D5),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: active ? Colors.white : const Color(0xFFAFC5D5),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (badge != null)
-                  CircleAvatar(
-                    radius: 11,
-                    backgroundColor: const Color(0xFFF97316),
-                    child: Text(
-                      '$badge',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
         ),
       ),
     );
@@ -1528,9 +1338,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     }
 
     final patient = await navigator.push<ClinicPatient>(
-      MaterialPageRoute(
-        builder: (_) => const ObgynPatientFormPage(isArabic: false),
-      ),
+      MaterialPageRoute(builder: (_) => const ObgynPatientFormPage()),
     );
     if (patient == null || !mounted) return;
 
@@ -1554,12 +1362,27 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       _obgynPatientsError = null;
     });
     try {
-      final savedPatient = await _obgynPatientRepository.savePatient(patient);
+      final (savedPatient, warning) = await saveObgynIntake(
+        _obgynPatientRepository,
+        patient,
+      );
       if (!mounted) return;
       setState(() {
         _clinicPatients.insert(0, savedPatient);
         _isSavingObgynPatient = false;
       });
+      if (warning != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                'تم حفظ الملف لكن تعذر حفظ بعض البيانات:\n$warning',
+                'File saved, but some data could not be saved:\n$warning',
+              ),
+            ),
+          ),
+        );
+      }
     } on Exception catch (error) {
       if (!mounted) return;
       setState(() => _isSavingObgynPatient = false);
@@ -2386,8 +2209,20 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             patient: patient,
             repository: widget.isGuest ? null : _obgynPatientRepository,
             onPatientChanged: _replaceObgynPatient,
+            onPatientDeleted: _removeObgynPatient,
+            doctorName: _doctorName ?? '',
           ),
         ),
+      ),
+    );
+  }
+
+  void _removeObgynPatient(ClinicPatient patient) {
+    if (!mounted) return;
+    setState(
+      () => _clinicPatients.removeWhere(
+        (p) =>
+            identical(p, patient) || (patient.id != null && p.id == patient.id),
       ),
     );
   }
