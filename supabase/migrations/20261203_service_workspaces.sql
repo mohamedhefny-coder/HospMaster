@@ -87,6 +87,8 @@ where access.workspace_id is null
 alter table public.service_access
   drop constraint if exists service_access_approved_workspace_check;
 alter table public.service_access
+  drop constraint if exists service_access_workspace_service_fkey;
+alter table public.service_access
   add constraint service_access_approved_workspace_check
   check (status <> 'approved' or workspace_id is not null);
 alter table public.service_access
@@ -192,6 +194,15 @@ from public.waiting_lists list
 where patient.workspace_id is null
   and patient.list_id = list.id;
 
+create table if not exists public.custom_field_options (
+  id uuid primary key default gen_random_uuid(),
+  field text not null,
+  value text not null check (length(btrim(value)) > 0),
+  created_at timestamptz not null default now()
+);
+alter table public.custom_field_options enable row level security;
+grant select, insert on public.custom_field_options to authenticated;
+
 alter table public.custom_field_options
   add column if not exists service text;
 alter table public.custom_field_options
@@ -232,6 +243,10 @@ alter table public.custom_field_options
   alter column service set not null,
   alter column workspace_id set not null;
 alter table public.custom_field_options
+  drop constraint if exists custom_field_options_service_check;
+alter table public.custom_field_options
+  drop constraint if exists custom_field_options_workspace_service_fkey;
+alter table public.custom_field_options
   add constraint custom_field_options_service_check
   check (
     service in ('general_surgery', 'oncology_surgery', 'obgyn_clinic')
@@ -254,6 +269,19 @@ alter table public.pediatric_surgery_doctors alter column workspace_id set not n
 alter table public.waiting_lists alter column workspace_id set not null;
 alter table public.waiting_list_doctors alter column workspace_id set not null;
 alter table public.waiting_list_patients alter column workspace_id set not null;
+
+alter table public.obgyn_visits
+  drop constraint if exists obgyn_visits_patient_workspace_fkey;
+alter table public.obgyn_ultrasounds
+  drop constraint if exists obgyn_ultrasounds_patient_workspace_fkey;
+alter table public.waiting_list_doctors
+  drop constraint if exists waiting_list_doctors_list_workspace_fkey;
+alter table public.waiting_list_patients
+  drop constraint if exists waiting_list_patients_list_workspace_fkey;
+alter table public.obgyn_patients
+  drop constraint if exists obgyn_patients_id_workspace_key;
+alter table public.waiting_lists
+  drop constraint if exists waiting_lists_id_workspace_key;
 
 alter table public.obgyn_patients
   add constraint obgyn_patients_id_workspace_key unique (id, workspace_id);

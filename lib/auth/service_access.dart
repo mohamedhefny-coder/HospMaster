@@ -450,7 +450,7 @@ class ServiceAccessRepository {
   ) async {
     final rows = await _client
         .from(_table)
-        .select('*, service_workspaces(code)')
+        .select('*, service_workspaces!service_access_workspace_id_fkey(code)')
         .order('requested_at', ascending: false);
     return rows
         .map(
