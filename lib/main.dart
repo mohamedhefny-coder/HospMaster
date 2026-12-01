@@ -3,6 +3,9 @@ import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/auth/mode_selection_page.dart';
 import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
+import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
+import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
+import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
@@ -37,6 +40,12 @@ enum AppTab {
 }
 
 enum ClinicKind { obgyn, pediatrics }
+
+enum ObgynMainTab { visits, visitReason }
+
+enum ObgynPatientTab { antenatal, gynecology, postnatal, fertility }
+
+enum ObgynDateFilter { today, week, month, custom }
 
 const _obgynRose = Color(0xFFD6457F);
 const _pediatricSky = Color(0xFF1E88E5);
@@ -90,13 +99,19 @@ Widget _buildDashboard(
 ) => HospitalDashboard(isGuest: isGuest, services: services);
 
 class HospitalDashboard extends StatefulWidget {
-  const HospitalDashboard({super.key, this.isGuest = false, this.services});
+  const HospitalDashboard({
+    super.key,
+    this.isGuest = false,
+    this.services,
+    this.obgynPatientRepository,
+  });
 
   final bool isGuest;
 
   /// Services the signed-in subscriber may open; `null` means unrestricted
   /// (guest mode).
   final Set<HospService>? services;
+  final ObgynPatientRepository? obgynPatientRepository;
 
   @override
   State<HospitalDashboard> createState() => _HospitalDashboardState();
@@ -137,7 +152,19 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
 
   AppTab _tab = AppTab.overview;
   ClinicKind? _openClinic;
+  ObgynMainTab _obgynMainTab = ObgynMainTab.visits;
+  ObgynPatientTab _obgynPatientTab = ObgynPatientTab.antenatal;
+  ObgynDateFilter _obgynDateFilter = ObgynDateFilter.today;
+  DateTimeRange? _obgynCustomDateRange;
+  String _obgynPatientSearch = '';
+  final TextEditingController _obgynPatientSearchController =
+      TextEditingController();
   final List<ClinicPatient> _clinicPatients = [];
+  late final ObgynPatientRepository _obgynPatientRepository =
+      widget.obgynPatientRepository ?? SupabaseObgynPatientRepository();
+  bool _isLoadingObgynPatients = false;
+  bool _isSavingObgynPatient = false;
+  String? _obgynPatientsError;
   final List<PediatricPatient> _pediatricPatients = [];
   final bool _isArabic = true;
   String? _doctorName;
@@ -344,6 +371,12 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ),
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    _obgynPatientSearchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -1461,14 +1494,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     final navigator = Navigator.of(context);
     switch (kind) {
       case ClinicKind.obgyn:
-        final patient = await navigator.push<ClinicPatient>(
-          MaterialPageRoute(
-            builder: (_) => ObgynPatientFormPage(isArabic: _isArabic),
-          ),
-        );
-        if (patient != null && mounted) {
-          setState(() => _clinicPatients.insert(0, patient));
-        }
+        await _showAddObgynPatient(navigator);
       case ClinicKind.pediatrics:
         final patient = await navigator.push<PediatricPatient>(
           MaterialPageRoute(
@@ -1478,6 +1504,92 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         if (patient != null && mounted) {
           setState(() => _pediatricPatients.insert(0, patient));
         }
+    }
+  }
+
+  Future<void> _showAddObgynPatient(NavigatorState navigator) async {
+    final hasSignedInAccess =
+        SurgerySupabaseConfig.isConfigured &&
+        Supabase.instance.client.auth.currentUser != null;
+    if (!widget.isGuest &&
+        widget.obgynPatientRepository == null &&
+        !hasSignedInAccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              'يلزم تسجيل الدخول لحفظ سجلات المريضات على Supabase.',
+              'Sign in to save patient records to Supabase.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final patient = await navigator.push<ClinicPatient>(
+      MaterialPageRoute(
+        builder: (_) => const ObgynPatientFormPage(isArabic: false),
+      ),
+    );
+    if (patient == null || !mounted) return;
+
+    if (widget.isGuest) {
+      setState(() => _clinicPatients.insert(0, patient));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              'وضع الضيف: هذا السجل مؤقت ولن يُحفظ على Supabase.',
+              'Guest mode: this record is temporary and is not saved to Supabase.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSavingObgynPatient = true;
+      _obgynPatientsError = null;
+    });
+    try {
+      final savedPatient = await _obgynPatientRepository.savePatient(patient);
+      if (!mounted) return;
+      setState(() {
+        _clinicPatients.insert(0, savedPatient);
+        _isSavingObgynPatient = false;
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() => _isSavingObgynPatient = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(describeObgynPatientStorageError(error))),
+      );
+    }
+  }
+
+  Future<void> _loadObgynPatients() async {
+    if (widget.isGuest) return;
+    setState(() {
+      _isLoadingObgynPatients = true;
+      _obgynPatientsError = null;
+    });
+    try {
+      final patients = await _obgynPatientRepository.fetchPatients();
+      if (!mounted) return;
+      setState(() {
+        _clinicPatients
+          ..clear()
+          ..addAll(patients);
+        _isLoadingObgynPatients = false;
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingObgynPatients = false;
+        _obgynPatientsError = describeObgynPatientStorageError(error);
+      });
     }
   }
 
@@ -1528,7 +1640,17 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   colors: const [Color(0xFFD6457F), Color(0xFF9B2C62)],
                   onTap: () async {
                     if (await _ensureDoctorName() && mounted) {
-                      setState(() => _openClinic = ClinicKind.obgyn);
+                      setState(() {
+                        _openClinic = ClinicKind.obgyn;
+                        _obgynMainTab = ObgynMainTab.visits;
+                        _obgynPatientTab = ObgynPatientTab.antenatal;
+                        _obgynDateFilter = ObgynDateFilter.today;
+                        _obgynCustomDateRange = null;
+                        _obgynPatientSearch = '';
+                        _obgynPatientSearchController.clear();
+                        _obgynPatientsError = null;
+                      });
+                      if (!widget.isGuest) await _loadObgynPatients();
                     }
                   },
                 ),
@@ -1563,175 +1685,718 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   Widget _clinicManager(ClinicKind kind) {
     final obgyn = kind == ClinicKind.obgyn;
     final accent = obgyn ? _obgynRose : _pediatricSky;
-    final addButton = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(40),
-        gradient: LinearGradient(
-          colors: obgyn
-              ? const [Color(0xFF9B2C62), Color(0xFFD6457F)]
-              : const [Color(0xFF0F5FA8), Color(0xFF29A3F0)],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: accent.withValues(alpha: 0.35),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () => _showAddClinicPatient(kind),
-          borderRadius: BorderRadius.circular(40),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 15),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    'إضافة مريض  ·  Add patient',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+    final Widget addButton = obgyn
+        ? IconButton(
+            tooltip: 'Add patient',
+            onPressed: _isSavingObgynPatient
+                ? null
+                : () => _showAddClinicPatient(kind),
+            style: IconButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(48, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            icon: _isSavingObgynPatient
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
                       color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
                     ),
-                  ),
+                  )
+                : const Icon(Icons.person_add_alt_1_rounded),
+          )
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(40),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF0F5FA8), Color(0xFF29A3F0)],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withValues(alpha: 0.35),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: () => _showAddClinicPatient(kind),
+                borderRadius: BorderRadius.circular(40),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 26,
+                    vertical: 15,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.person_add_alt_1_rounded,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          'إضافة مريض  ·  Add patient',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+    final backButton = obgyn
+        ? IconButton(
+            tooltip: 'Back to clinics',
+            onPressed: () => setState(() => _openClinic = null),
+            color: teal,
+            icon: const Icon(Icons.arrow_back, size: 22),
+          )
+        : TextButton.icon(
+            onPressed: () => setState(() => _openClinic = null),
+            icon: const Icon(Icons.arrow_back, size: 18),
+            label: Text(tr('العودة إلى العيادات', 'Back to clinics')),
+            style: TextButton.styleFrom(
+              alignment: AlignmentDirectional.centerStart,
+              foregroundColor: teal,
+              padding: EdgeInsets.zero,
+            ),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextButton.icon(
-          onPressed: () => setState(() => _openClinic = null),
-          icon: const Icon(Icons.arrow_back, size: 18),
-          label: Text(tr('العودة إلى العيادات', 'Back to clinics')),
-          style: TextButton.styleFrom(
-            alignment: AlignmentDirectional.centerStart,
-            foregroundColor: teal,
-            padding: EdgeInsets.zero,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          obgyn
-              ? 'عيادة النسا والتوليد  ·  Obstetrics & Gynecology'
-              : 'عيادة الأطفال  ·  Pediatrics',
-          style: const TextStyle(
-            color: Color(0xFF172B4D),
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 20),
-        if ((obgyn ? _clinicPatients.length : _pediatricPatients.length) == 0)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 50),
-            child: Column(
-              children: [
-                Container(
-                  width: 96,
-                  height: 96,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: accent.withValues(alpha: 0.1),
-                  ),
-                  child: Icon(
-                    obgyn
-                        ? Icons.pregnant_woman_rounded
-                        : Icons.child_care_rounded,
-                    size: 48,
-                    color: accent,
-                  ),
-                ),
-                const SizedBox(height: 28),
-                addButton,
-              ],
-            ),
-          )
-        else ...[
-          Align(alignment: AlignmentDirectional.centerStart, child: addButton),
-          const SizedBox(height: 16),
-          if (obgyn)
-            for (final patient in _clinicPatients)
-              Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFE8EEF4)),
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor: _obgynRose.withValues(alpha: 0.12),
-                      child: const Icon(
-                        Icons.person_outline,
-                        color: _obgynRose,
+        if (obgyn) ...[
+          Row(
+            children: [
+              backButton,
+              const SizedBox(width: 4),
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: TextField(
+                    key: const ValueKey('obgyn-patient-search'),
+                    controller: _obgynPatientSearchController,
+                    onChanged: (value) {
+                      setState(() => _obgynPatientSearch = value);
+                    },
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: 'ابحث عن المريضة',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: _obgynPatientSearch.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              onPressed: () {
+                                setState(() => _obgynPatientSearch = '');
+                              },
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            patient.name,
-                            style: const TextStyle(
-                              color: Color(0xFF263E59),
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            [
-                              if (patient.age.isNotEmpty)
-                                '${tr('العمر', 'Age')}: ${patient.age}',
-                              if (patient.phone.isNotEmpty) patient.phone,
-                              if (patient.bloodGroup.isNotEmpty)
-                                patient.bloodGroup,
-                            ].join(' · '),
-                            style: const TextStyle(
-                              color: Color(0xFF8495A8),
-                              fontSize: 11,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            [
-                              patient.visitType,
-                              'G${patient.gravida} P${patient.para} A${patient.abortions}',
-                              if (patient.gestationalAge() case final ga?)
-                                '${ga.$1}w+${ga.$2}d',
-                              if (patient.edd case final edd?)
-                                'EDD ${edd.day}/${edd.month}/${edd.year}',
-                            ].join(' · '),
-                            style: const TextStyle(
-                              color: Color(0xFFB03A73),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-          if (!obgyn)
+              const SizedBox(width: 4),
+              addButton,
+            ],
+          ),
+          const SizedBox(height: 8),
+          _obgynPatientsManager(),
+        ] else ...[
+          backButton,
+          const SizedBox(height: 10),
+          const Text(
+            'عيادة الأطفال  ·  Pediatrics',
+            style: TextStyle(
+              color: Color(0xFF172B4D),
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 20),
+          if (_pediatricPatients.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 50),
+              child: Column(
+                children: [
+                  Container(
+                    width: 96,
+                    height: 96,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accent.withValues(alpha: 0.1),
+                    ),
+                    child: Icon(
+                      Icons.child_care_rounded,
+                      size: 48,
+                      color: accent,
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  addButton,
+                ],
+              ),
+            )
+          else ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: addButton,
+            ),
+            const SizedBox(height: 16),
             for (final child in _pediatricPatients) _pediatricTile(child),
+          ],
         ],
       ],
     );
+  }
+
+  Widget _obgynHeaderStat(String label, String value, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.white, size: 18),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.82),
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _obgynPatientsManager() {
+    const mainTabs = <(ObgynMainTab, String, String)>[
+      (ObgynMainTab.visits, "Today's visits", 'زيارات اليوم'),
+      (ObgynMainTab.visitReason, 'Visit reason', 'سبب الزيارة'),
+    ];
+    const reasonTabs = <(ObgynPatientTab, String)>[
+      (ObgynPatientTab.antenatal, 'Antenatal'),
+      (ObgynPatientTab.gynecology, 'Gynecology'),
+      (ObgynPatientTab.postnatal, 'Postnatal'),
+      (ObgynPatientTab.fertility, 'Fertility'),
+    ];
+    const dateFilters = <(ObgynDateFilter, String)>[
+      (ObgynDateFilter.today, 'Today'),
+      (ObgynDateFilter.week, 'This week'),
+      (ObgynDateFilter.month, 'This month'),
+      (ObgynDateFilter.custom, 'Custom range'),
+    ];
+    final patients = _obgynPatientsForCurrentTab();
+    final customDateRange = _obgynCustomDateRange;
+    final today = DateTime.now();
+    final todayKey = DateTime(today.year, today.month, today.day);
+    final todayVisits = _clinicPatients
+        .where(
+          (patient) =>
+              DateTime(
+                patient.createdAt.year,
+                patient.createdAt.month,
+                patient.createdAt.day,
+              ) ==
+              todayKey,
+        )
+        .length;
+    final pregnantCount = _clinicPatients
+        .where((patient) => patient.pregnant)
+        .length;
+    final antenatalCount = _clinicPatients
+        .where((patient) => patient.visitType == 'Antenatal')
+        .length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFFB92F6B), Color(0xFFD6457F)],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFD6457F).withValues(alpha: 0.22),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Stack(
+            children: [
+              PositionedDirectional(
+                top: -38,
+                end: -30,
+                child: _decorCircle(120, 0.10),
+              ),
+              PositionedDirectional(
+                bottom: -46,
+                start: -32,
+                child: _decorCircle(110, 0.08),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.17),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.28),
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.pregnant_woman_rounded,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'عيادة النساء والتوليد',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            SizedBox(height: 3),
+                            Text(
+                              'OB/GYN • Women & Pregnancy Care',
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                color: Color(0xFFFFDDEA),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columns = constraints.maxWidth >= 600 ? 3 : 2;
+                      final gap = 8.0;
+                      final width =
+                          (constraints.maxWidth - gap * (columns - 1)) /
+                          columns;
+                      final stats = [
+                        ('زيارات اليوم', '$todayVisits', Icons.today_rounded),
+                        (
+                          'متابعة حمل',
+                          '$antenatalCount',
+                          Icons.pregnant_woman_rounded,
+                        ),
+                        (
+                          'حالات حامل',
+                          '$pregnantCount',
+                          Icons.favorite_outline_rounded,
+                        ),
+                      ];
+                      if (columns == 2) {
+                        stats.removeLast();
+                      }
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          for (final (label, value, icon) in stats)
+                            SizedBox(
+                              width: width,
+                              child: _obgynHeaderStat(label, value, icon),
+                            ),
+                          if (columns == 2)
+                            SizedBox(
+                              width: width,
+                              child: _obgynHeaderStat(
+                                'حالات حامل',
+                                '$pregnantCount',
+                                Icons.favorite_outline_rounded,
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Row(
+          children: [
+            for (final (tab, label, arabicLabel) in mainTabs)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => setState(() => _obgynMainTab = tab),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _obgynMainTab == tab
+                              ? _obgynRose.withValues(alpha: 0.14)
+                              : const Color(0xFFF4F6F9),
+                          border: Border.all(
+                            color: _obgynMainTab == tab
+                                ? _obgynRose.withValues(alpha: 0.5)
+                                : const Color(0xFFE2E8F0),
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: _obgynMainTab == tab
+                                    ? const Color(0xFF9B2C62)
+                                    : const Color(0xFF52657A),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              arabicLabel,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: _obgynMainTab == tab
+                                    ? const Color(0xFF9B2C62)
+                                    : const Color(0xFF52657A),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_obgynMainTab == ObgynMainTab.visits)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (filter, label) in dateFilters)
+                ChoiceChip(
+                  label: Text(label),
+                  selected: _obgynDateFilter == filter,
+                  onSelected: (selected) {
+                    if (selected) _selectObgynDateFilter(filter);
+                  },
+                  selectedColor: const Color(0xFFEAF5FC),
+                  labelStyle: TextStyle(
+                    color: _obgynDateFilter == filter
+                        ? const Color(0xFF2463C5)
+                        : const Color(0xFF52657A),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+            ],
+          )
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (tab, label) in reasonTabs)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: _obgynPatientTab == tab,
+                      onSelected: (selected) {
+                        if (selected) setState(() => _obgynPatientTab = tab);
+                      },
+                      selectedColor: _obgynRose.withValues(alpha: 0.18),
+                      labelStyle: TextStyle(
+                        color: _obgynPatientTab == tab
+                            ? const Color(0xFF9B2C62)
+                            : const Color(0xFF52657A),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (_obgynMainTab == ObgynMainTab.visits &&
+            _obgynDateFilter == ObgynDateFilter.custom &&
+            customDateRange != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            '${_formatObgynDate(customDateRange.start)} – ${_formatObgynDate(customDateRange.end)}',
+            style: const TextStyle(
+              color: Color(0xFF52657A),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        if (_isLoadingObgynPatients)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 28),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_obgynPatientsError case final error?)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Column(
+              children: [
+                Text(
+                  error,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFFB42318)),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: _loadObgynPatients,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          )
+        else if (patients.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Text(
+              _obgynMainTab == ObgynMainTab.visits
+                  ? 'لا توجد زيارات في هذه الفترة.'
+                  : 'لا توجد مريضة في هذا التصنيف بعد.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF718096)),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 760 ? 2 : 1;
+              final gap = 12.0;
+              final width =
+                  (constraints.maxWidth - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: 0,
+                children: [
+                  for (final patient in patients)
+                    SizedBox(width: width, child: _obgynPatientTile(patient)),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  List<ClinicPatient> _obgynPatientsForCurrentTab() {
+    final Iterable<ClinicPatient> filtered;
+    if (_obgynMainTab == ObgynMainTab.visits) {
+      filtered = _clinicPatients.where(_isInSelectedObgynDateRange);
+    } else {
+      filtered = switch (_obgynPatientTab) {
+        ObgynPatientTab.antenatal => _clinicPatients.where(
+          (patient) => patient.visitType == 'Antenatal',
+        ),
+        ObgynPatientTab.gynecology => _clinicPatients.where(
+          (patient) => patient.visitType == 'Gynecology',
+        ),
+        ObgynPatientTab.postnatal => _clinicPatients.where(
+          (patient) => patient.visitType == 'Postnatal',
+        ),
+        ObgynPatientTab.fertility => _clinicPatients.where(
+          (patient) => patient.visitType == 'Fertility',
+        ),
+      };
+    }
+    final patients = filtered.toList()
+      ..sort((first, second) => second.createdAt.compareTo(first.createdAt));
+    final query = _obgynPatientSearch.trim().toLowerCase();
+    if (query.isEmpty) return patients;
+    return patients
+        .where(
+          (patient) =>
+              patient.name.toLowerCase().contains(query) ||
+              patient.phone.toLowerCase().contains(query),
+        )
+        .toList();
+  }
+
+  bool _isInSelectedObgynDateRange(ClinicPatient patient) {
+    final date = DateTime(
+      patient.createdAt.year,
+      patient.createdAt.month,
+      patient.createdAt.day,
+    );
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final customRange = _obgynCustomDateRange;
+    return switch (_obgynDateFilter) {
+      ObgynDateFilter.today => date == today,
+      ObgynDateFilter.week =>
+        !date.isBefore(
+              today.subtract(Duration(days: today.weekday - DateTime.monday)),
+            ) &&
+            date.isBefore(
+              today
+                  .subtract(Duration(days: today.weekday - DateTime.monday))
+                  .add(const Duration(days: 7)),
+            ),
+      ObgynDateFilter.month =>
+        date.year == today.year && date.month == today.month,
+      ObgynDateFilter.custom =>
+        customRange != null &&
+            !date.isBefore(
+              DateTime(
+                customRange.start.year,
+                customRange.start.month,
+                customRange.start.day,
+              ),
+            ) &&
+            date.isBefore(
+              DateTime(
+                customRange.end.year,
+                customRange.end.month,
+                customRange.end.day,
+              ).add(const Duration(days: 1)),
+            ),
+    };
+  }
+
+  Future<void> _selectObgynDateFilter(ObgynDateFilter filter) async {
+    if (filter != ObgynDateFilter.custom) {
+      setState(() => _obgynDateFilter = filter);
+      return;
+    }
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: today,
+      initialDateRange:
+          _obgynCustomDateRange ?? DateTimeRange(start: today, end: today),
+      helpText: 'Select visit date range',
+      cancelText: 'Cancel',
+      saveText: 'Apply',
+    );
+    if (range == null || !mounted) return;
+    setState(() {
+      _obgynDateFilter = ObgynDateFilter.custom;
+      _obgynCustomDateRange = range;
+    });
+  }
+
+  String _formatObgynDate(DateTime date) {
+    String twoDigits(int value) => value.toString().padLeft(2, '0');
+    return '${twoDigits(date.day)}/${twoDigits(date.month)}/${date.year}';
+  }
+
+  Widget _obgynPatientTile(ClinicPatient patient) {
+    return ObgynPatientSummaryCard(
+      patient: patient,
+      showChevron: true,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ObgynPatientProfilePage(
+            patient: patient,
+            repository: widget.isGuest ? null : _obgynPatientRepository,
+            onPatientChanged: _replaceObgynPatient,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _replaceObgynPatient(ClinicPatient updated) {
+    if (!mounted) return;
+    final index = _clinicPatients.indexWhere((p) => p.id == updated.id);
+    if (index == -1) return;
+    setState(() => _clinicPatients[index] = updated);
   }
 
   Widget _pediatricTile(PediatricPatient child) {

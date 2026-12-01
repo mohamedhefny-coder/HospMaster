@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hospmaster/surgery/custom_field_options.dart';
 
 const _rose = Color(0xFFD6457F);
 const _roseDark = Color(0xFF9B2C62);
@@ -7,8 +8,10 @@ const _ink = Color(0xFF172B4D);
 const _muted = Color(0xFF718096);
 
 class ClinicPatient {
-  const ClinicPatient({
+  ClinicPatient({
     required this.name,
+    this.id,
+    DateTime? createdAt,
     this.age = '',
     this.phone = '',
     this.bloodGroup = '',
@@ -23,10 +26,15 @@ class ClinicPatient {
     this.weight = '',
     this.hemoglobin = '',
     this.history = const [],
+    this.drugHistory = '',
+    this.operativeHistory = '',
     this.notes = '',
-  });
+    this.images = const [],
+  }) : createdAt = createdAt ?? DateTime.now();
 
+  final String? id;
   final String name;
+  final DateTime createdAt;
   final String age;
   final String phone;
   final String bloodGroup;
@@ -41,9 +49,94 @@ class ClinicPatient {
   final String weight;
   final String hemoglobin;
   final List<String> history;
+  final String drugHistory;
+  final String operativeHistory;
   final String notes;
 
+  /// Storage paths of the photos attached to the patient file.
+  final List<String> images;
+
   DateTime? get edd => lmp?.add(const Duration(days: 280));
+
+  ClinicPatient withImages(List<String> images) => ClinicPatient(
+    name: name,
+    id: id,
+    createdAt: createdAt,
+    age: age,
+    phone: phone,
+    bloodGroup: bloodGroup,
+    visitType: visitType,
+    complaint: complaint,
+    gravida: gravida,
+    para: para,
+    abortions: abortions,
+    pregnant: pregnant,
+    lmp: lmp,
+    bp: bp,
+    weight: weight,
+    hemoglobin: hemoglobin,
+    history: history,
+    drugHistory: drugHistory,
+    operativeHistory: operativeHistory,
+    notes: notes,
+    images: images,
+  );
+
+  factory ClinicPatient.fromJson(Map<String, dynamic> json) {
+    final rawHistory = json['history'];
+    final rawCreatedAt = json['created_at'];
+    final rawLmp = json['lmp'];
+    return ClinicPatient(
+      id: json['id']?.toString(),
+      name: json['patient_name'] as String? ?? '',
+      createdAt: rawCreatedAt is String
+          ? DateTime.parse(rawCreatedAt).toLocal()
+          : DateTime.now(),
+      age: json['age'] as String? ?? '',
+      phone: json['phone'] as String? ?? '',
+      bloodGroup: json['blood_group'] as String? ?? '',
+      visitType: json['visit_type'] as String? ?? '',
+      complaint: json['complaint'] as String? ?? '',
+      gravida: (json['gravida'] as num?)?.toInt() ?? 0,
+      para: (json['para'] as num?)?.toInt() ?? 0,
+      abortions: (json['abortions'] as num?)?.toInt() ?? 0,
+      pregnant: json['pregnant'] as bool? ?? false,
+      lmp: rawLmp is String ? DateTime.tryParse(rawLmp) : null,
+      bp: json['bp'] as String? ?? '',
+      weight: json['weight'] as String? ?? '',
+      hemoglobin: json['hemoglobin'] as String? ?? '',
+      history: rawHistory is List
+          ? rawHistory.whereType<String>().toList()
+          : const [],
+      drugHistory: json['drug_history'] as String? ?? '',
+      operativeHistory: json['operative_history'] as String? ?? '',
+      notes: json['notes'] as String? ?? '',
+      images: json['images'] is List
+          ? (json['images'] as List).whereType<String>().toList()
+          : const [],
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'patient_name': name,
+    'age': age,
+    'phone': phone,
+    'blood_group': bloodGroup,
+    'visit_type': visitType,
+    'complaint': complaint,
+    'gravida': gravida,
+    'para': para,
+    'abortions': abortions,
+    'pregnant': pregnant,
+    'lmp': lmp?.toIso8601String().split('T').first,
+    'bp': bp,
+    'weight': weight,
+    'hemoglobin': hemoglobin,
+    'history': history,
+    'drug_history': drugHistory,
+    'operative_history': operativeHistory,
+    'notes': notes,
+  };
 
   /// Gestational age as (weeks, days) counted from the last menstrual period.
   (int, int)? gestationalAge([DateTime? now]) {
@@ -55,10 +148,58 @@ class ClinicPatient {
   }
 }
 
+class _AddObgynComplaintDialog extends StatefulWidget {
+  const _AddObgynComplaintDialog();
+
+  @override
+  State<_AddObgynComplaintDialog> createState() =>
+      _AddObgynComplaintDialogState();
+}
+
+class _AddObgynComplaintDialogState extends State<_AddObgynComplaintDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _controller.text.trim();
+    if (value.isEmpty) return;
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add new complaint'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+        decoration: const InputDecoration(
+          labelText: 'Complaint',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add')),
+      ],
+    );
+  }
+}
+
 /// Full-screen intake form for a new Obstetrics & Gynecology patient.
 /// Pops with a [ClinicPatient] when saved.
 class ObgynPatientFormPage extends StatefulWidget {
-  const ObgynPatientFormPage({super.key, this.isArabic = true});
+  const ObgynPatientFormPage({super.key, this.isArabic = false});
 
   final bool isArabic;
 
@@ -85,6 +226,52 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     (Icons.favorite_border_rounded, 'تأخر إنجاب', 'Fertility'),
   ];
 
+  static const _manualComplaintValue = '__manual_complaint__';
+  static const _addComplaintValue = '__add_complaint__';
+  static const _complaintOptionFields = [
+    'obgyn_antenatal_complaints',
+    'obgyn_gynecology_complaints',
+    'obgyn_postnatal_complaints',
+    'obgyn_fertility_complaints',
+  ];
+  static const _complaintsByVisit = <List<(String, String)>>[
+    [
+      ('antenatal_followup', 'Routine antenatal follow-up'),
+      ('reduced_movement', 'Reduced fetal movement'),
+      ('pregnancy_bleeding', 'Bleeding during pregnancy'),
+      ('pregnancy_pain', 'Lower abdominal pain during pregnancy'),
+      ('fluid_leakage', 'Leakage of fluid'),
+      ('contractions', 'Contractions'),
+      ('preeclampsia_symptoms', 'Headache or visual changes'),
+      ('severe_vomiting', 'Severe nausea or vomiting'),
+    ],
+    [
+      ('pelvic_pain', 'Pelvic pain'),
+      ('abnormal_bleeding', 'Abnormal uterine bleeding'),
+      ('irregular_periods', 'Irregular periods'),
+      ('amenorrhea', 'Missed periods'),
+      ('painful_periods', 'Painful periods'),
+      ('vaginal_discharge', 'Vaginal discharge or itching'),
+      ('urinary_symptoms', 'Urinary symptoms'),
+      ('contraception', 'Family planning consultation'),
+    ],
+    [
+      ('postnatal_followup', 'Routine postnatal follow-up'),
+      ('postpartum_bleeding', 'Postpartum bleeding'),
+      ('postpartum_fever', 'Fever after delivery'),
+      ('wound_pain', 'Delivery or C-section wound pain'),
+      ('breastfeeding', 'Breastfeeding difficulties'),
+      ('postpartum_mood', 'Postpartum mood concerns'),
+    ],
+    [
+      ('fertility_evaluation', 'Fertility evaluation'),
+      ('ovulation_followup', 'Ovulation monitoring'),
+      ('recurrent_miscarriage', 'Recurrent miscarriage'),
+      ('fertility_treatment', 'Fertility treatment follow-up'),
+      ('irregular_periods', 'Irregular periods'),
+    ],
+  ];
+
   static const _historyItems = <(String, String)>[
     ('سكر', 'Diabetes'),
     ('ضغط', 'Hypertension'),
@@ -102,10 +289,11 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   final _age = TextEditingController();
   final _phone = TextEditingController();
   final _complaint = TextEditingController();
-  final _systolic = TextEditingController();
-  final _diastolic = TextEditingController();
+  final _bloodPressure = TextEditingController();
   final _weight = TextEditingController();
   final _hemoglobin = TextEditingController();
+  final _drugHistory = TextEditingController();
+  final _operativeHistory = TextEditingController();
   final _notes = TextEditingController();
 
   String _bloodGroup = '';
@@ -114,11 +302,21 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   int _para = 0;
   int _abortions = 0;
   bool _pregnant = false;
+  bool _manualComplaint = false;
+  String? _selectedComplaint;
   DateTime? _lmp;
   final Set<int> _history = {};
 
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
+
+  @override
+  void initState() {
+    super.initState();
+    CustomFieldOptions.instance.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
@@ -127,10 +325,11 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       _age,
       _phone,
       _complaint,
-      _systolic,
-      _diastolic,
+      _bloodPressure,
       _weight,
       _hemoglobin,
+      _drugHistory,
+      _operativeHistory,
       _notes,
     ]) {
       c.dispose();
@@ -144,20 +343,41 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     phone: _phone.text.trim(),
     bloodGroup: _bloodGroup,
     visitType: _visitTypes[_visit].$3,
-    complaint: _complaint.text.trim(),
+    complaint: _complaintValue,
     gravida: _gravida,
     para: _para,
     abortions: _abortions,
     pregnant: _pregnant,
     lmp: _pregnant ? _lmp : null,
-    bp: _systolic.text.isEmpty && _diastolic.text.isEmpty
-        ? ''
-        : '${_systolic.text.trim()}/${_diastolic.text.trim()}',
+    bp: _bloodPressure.text.trim(),
     weight: _weight.text.trim(),
     hemoglobin: _hemoglobin.text.trim(),
     history: [for (final i in _history.toList()..sort()) _historyItems[i].$2],
+    drugHistory: _drugHistory.text.trim(),
+    operativeHistory: _operativeHistory.text.trim(),
     notes: _notes.text.trim(),
   );
+
+  String get _complaintValue {
+    if (_manualComplaint) return _complaint.text.trim();
+    for (final complaint in _complaintsByVisit[_visit]) {
+      if (complaint.$1 == _selectedComplaint) {
+        return complaint.$2;
+      }
+    }
+    if (_selectedComplaint case final selected?
+        when selected.startsWith('custom:')) {
+      final index = int.tryParse(selected.substring('custom:'.length));
+      final options = _customComplaints;
+      if (index != null && index >= 0 && index < options.length) {
+        return options[index];
+      }
+    }
+    return '';
+  }
+
+  List<String> get _customComplaints =>
+      CustomFieldOptions.instance.of(_complaintOptionFields[_visit]);
 
   void _save() {
     if (!_formKey.currentState!.validate()) {
@@ -178,6 +398,39 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       lastDate: now,
     );
     if (picked != null) setState(() => _lmp = picked);
+  }
+
+  Future<void> _addNewComplaint() async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddObgynComplaintDialog(),
+    );
+    if (!mounted || value == null || value.trim().isEmpty) return;
+    final text = value.trim();
+    for (final complaint in _complaintsByVisit[_visit]) {
+      if (complaint.$2.toLowerCase() == text.toLowerCase()) {
+        setState(() {
+          _manualComplaint = false;
+          _selectedComplaint = complaint.$1;
+        });
+        return;
+      }
+    }
+
+    final field = _complaintOptionFields[_visit];
+    await CustomFieldOptions.instance.add(field, text);
+    if (!mounted) return;
+    final options = CustomFieldOptions.instance.of(field);
+    final index = options.indexWhere(
+      (option) => option.toLowerCase() == text.toLowerCase(),
+    );
+    if (index < 0) {
+      throw StateError('Added OB/GYN complaint was not available');
+    }
+    setState(() {
+      _manualComplaint = false;
+      _selectedComplaint = 'custom:$index';
+    });
   }
 
   String _date(DateTime d) =>
@@ -203,7 +456,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
             ),
           ),
           title: const Text(
-            'ملف مريضة جديدة  ·  New patient',
+            'New patient  ·  ملف مريضة جديدة',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
         ),
@@ -220,7 +473,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                   const SizedBox(height: 16),
                   _section(
                     Icons.badge_outlined,
-                    tr('البيانات الشخصية', 'Personal information'),
+                    'Personal information · البيانات الشخصية',
                     [
                       _field(
                         _name,
@@ -270,7 +523,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                   ),
                   _section(
                     Icons.event_note_outlined,
-                    tr('سبب الزيارة', 'Reason for visit'),
+                    'Reason for visit · سبب الزيارة',
                     [
                       Wrap(
                         spacing: 10,
@@ -280,17 +533,12 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                             _visitTile(i),
                         ],
                       ),
-                      _field(
-                        _complaint,
-                        tr('الشكوى الرئيسية', 'Chief complaint'),
-                        Icons.notes_rounded,
-                        lines: 2,
-                      ),
+                      _complaintPicker(),
                     ],
                   ),
                   _section(
                     Icons.pregnant_woman_rounded,
-                    tr('التاريخ التوليدي', 'Obstetric history'),
+                    'Obstetric history · التاريخ التوليدي',
                     [
                       Row(
                         children: [
@@ -359,29 +607,22 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                   ),
                   _section(
                     Icons.monitor_heart_outlined,
-                    tr('العلامات الحيوية', 'Vitals'),
+                    'Vitals · العلامات الحيوية',
                     [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _field(
-                              _systolic,
-                              tr('الضغط الانقباضي', 'Systolic'),
-                              Icons.arrow_upward_rounded,
-                              keyboard: TextInputType.number,
-                              maxLength: 3,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _field(
-                              _diastolic,
-                              tr('الضغط الانبساطي', 'Diastolic'),
-                              Icons.arrow_downward_rounded,
-                              keyboard: TextInputType.number,
-                              maxLength: 3,
-                            ),
-                          ),
+                      _field(
+                        _bloodPressure,
+                        'Blood pressure (systolic/diastolic)',
+                        Icons.monitor_heart_outlined,
+                        keyboard: TextInputType.text,
+                        hint: 'e.g. 120/80',
+                        inputFormatters: [
+                          TextInputFormatter.withFunction((oldValue, newValue) {
+                            return RegExp(
+                                  r'^\d{0,3}(?:/\d{0,3})?$',
+                                ).hasMatch(newValue.text)
+                                ? newValue
+                                : oldValue;
+                          }),
                         ],
                       ),
                       Row(
@@ -415,7 +656,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                   ),
                   _section(
                     Icons.history_edu_outlined,
-                    tr('التاريخ المرضي', 'Medical history'),
+                    'Medical history · التاريخ المرضي',
                     [
                       Wrap(
                         spacing: 8,
@@ -432,6 +673,18 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                               ),
                             ),
                         ],
+                      ),
+                      _field(
+                        _drugHistory,
+                        tr('التاريخ الدوائي', 'Drug history'),
+                        Icons.medication_outlined,
+                        lines: 2,
+                      ),
+                      _field(
+                        _operativeHistory,
+                        tr('التاريخ الجراحي', 'Operative history'),
+                        Icons.medical_services_outlined,
+                        lines: 2,
                       ),
                       _field(
                         _notes,
@@ -501,7 +754,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'عيادة النسا والتوليد',
+                  'Obstetrics & Gynecology',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -509,7 +762,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                   ),
                 ),
                 const Text(
-                  'Obstetrics & Gynecology',
+                  'عيادة النسا والتوليد',
                   style: TextStyle(color: Color(0xFFFFE3EE), fontSize: 12),
                 ),
                 const SizedBox(height: 10),
@@ -606,12 +859,15 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                 child: Icon(icon, color: _rose, size: 20),
               ),
               const SizedBox(width: 10),
-              Text(
-                title,
-                style: const TextStyle(
-                  color: _ink,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
+              Expanded(
+                child: Text(
+                  title,
+                  softWrap: true,
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
@@ -652,6 +908,8 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     int lines = 1,
     int? maxLength,
     bool required = false,
+    String? hint,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return TextFormField(
       controller: controller,
@@ -659,10 +917,15 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       minLines: lines,
       maxLines: lines,
       maxLength: maxLength,
-      inputFormatters: keyboard == TextInputType.number
-          ? [FilteringTextInputFormatter.digitsOnly]
-          : null,
-      decoration: _decoration(required ? '$label *' : label, icon),
+      inputFormatters:
+          inputFormatters ??
+          (keyboard == TextInputType.number
+              ? [FilteringTextInputFormatter.digitsOnly]
+              : null),
+      decoration: _decoration(
+        required ? '$label *' : label,
+        icon,
+      ).copyWith(hintText: hint),
       validator: required
           ? (v) => (v == null || v.trim().isEmpty)
                 ? tr('هذا الحقل مطلوب', 'This field is required')
@@ -679,6 +942,74 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       fontWeight: FontWeight.w700,
     ),
   );
+
+  Widget _complaintPicker() {
+    final customComplaints = _customComplaints;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey(
+            'complaint-$_visit-${_selectedComplaint ?? (_manualComplaint ? 'manual' : 'none')}',
+          ),
+          initialValue: _manualComplaint
+              ? _manualComplaintValue
+              : _selectedComplaint,
+          isExpanded: true,
+          decoration: _decoration('Chief complaint', Icons.notes_rounded),
+          items: [
+            for (final complaint in _complaintsByVisit[_visit])
+              DropdownMenuItem(
+                value: complaint.$1,
+                child: Text(complaint.$2, overflow: TextOverflow.ellipsis),
+              ),
+            for (var index = 0; index < customComplaints.length; index++)
+              DropdownMenuItem(
+                value: 'custom:$index',
+                child: Text(
+                  customComplaints[index],
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            DropdownMenuItem(
+              value: _manualComplaintValue,
+              child: const Text('Enter a complaint manually'),
+            ),
+            const DropdownMenuItem(
+              value: _addComplaintValue,
+              child: Row(
+                children: [
+                  Icon(Icons.add_circle_outline_rounded, color: _roseDark),
+                  SizedBox(width: 8),
+                  Text('Add new complaint'),
+                ],
+              ),
+            ),
+          ],
+          onChanged: (value) {
+            if (value == _addComplaintValue) {
+              _addNewComplaint();
+              return;
+            }
+            setState(() {
+              _manualComplaint = value == _manualComplaintValue;
+              _selectedComplaint = _manualComplaint ? null : value;
+              if (!_manualComplaint) _complaint.clear();
+            });
+          },
+        ),
+        if (_manualComplaint) ...[
+          const SizedBox(height: 12),
+          _field(
+            _complaint,
+            'Enter complaint',
+            Icons.edit_note_rounded,
+            lines: 2,
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _pill(
     String label, {
@@ -721,7 +1052,10 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     final (icon, ar, en) = _visitTypes[index];
     final selected = _visit == index;
     return InkWell(
-      onTap: () => setState(() => _visit = index),
+      onTap: () => setState(() {
+        _visit = index;
+        if (!_manualComplaint) _selectedComplaint = null;
+      }),
       borderRadius: BorderRadius.circular(16),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
@@ -744,7 +1078,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ar,
+                    en,
                     style: TextStyle(
                       color: selected ? Colors.white : _ink,
                       fontSize: 12.5,
@@ -752,7 +1086,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                     ),
                   ),
                   Text(
-                    en,
+                    ar,
                     style: TextStyle(
                       color: selected ? const Color(0xFFFFE3EE) : _muted,
                       fontSize: 10.5,

@@ -4,6 +4,7 @@ import 'package:hospmaster/auth/account_button.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'custom_field_options.dart';
+import 'department_schedules_page.dart';
 import 'patient_record.dart';
 import 'patient_profile_page.dart';
 import 'patient_repository.dart';
@@ -32,6 +33,7 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
       widget.repository ?? SurgeryPatientRepository();
   String get _departmentName =>
       widget.departmentName ?? SurgeryDepartment.label(widget.department);
+  Color get _accent => SurgeryDepartment.accent(widget.department);
   List<PatientRecord> _patients = [];
   bool _isLoading = true;
   String? _loadError;
@@ -135,25 +137,135 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
   }
 
   Widget _patientCard(PatientRecord patient) {
-    final details = [
-      if (patient.diagnosis.isNotEmpty) patient.diagnosis,
-      if (patient.fileNumber.isNotEmpty) 'ملف ${patient.fileNumber}',
-      if (patient.roomNumber.isNotEmpty) 'غرفة ${patient.roomNumber}',
+    final accent = patient.accentColor;
+    final initial = patient.name.trim().isEmpty
+        ? '؟'
+        : patient.name.trim().substring(0, 1);
+    final chips = <(IconData, String)>[
+      if (patient.diagnosis.isNotEmpty)
+        (Icons.medical_information_rounded, patient.diagnosis),
+      if (patient.fileNumber.isNotEmpty)
+        (Icons.folder_rounded, 'ملف ${patient.fileNumber}'),
+      if (patient.roomNumber.isNotEmpty)
+        (Icons.meeting_room_rounded, 'غرفة ${patient.roomNumber}'),
       if (patient.admissionDate != null)
-        'دخول ${formatPatientDate(patient.admissionDate!)}',
-      _departmentName,
-    ].join(' • ');
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: patient.accentColor,
-          child: const Icon(Icons.person, color: Colors.white),
+        (
+          Icons.login_rounded,
+          'دخول ${formatPatientDate(patient.admissionDate!)}',
         ),
-        title: Text(patient.name),
-        subtitle: details.isEmpty ? null : Text(details),
-        trailing: const Icon(Icons.chevron_left),
+    ];
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
         onTap: () => _openPatient(patient),
+        borderRadius: BorderRadius.circular(20),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Colors.white, accent.withValues(alpha: 0.08)],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: accent.withValues(alpha: 0.20)),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.12),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [accent, accent.withValues(alpha: 0.65)],
+                      begin: AlignmentDirectional.topStart,
+                      end: AlignmentDirectional.bottomEnd,
+                    ),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    initial,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        patient.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF16324F),
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (chips.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 5,
+                          children: [
+                            for (final (icon, text) in chips)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(icon, size: 12, color: accent),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        text,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFF47607A),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_left_rounded,
+                  color: accent.withValues(alpha: 0.7),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -188,7 +300,30 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
         ),
       );
     } else if (patients.isEmpty) {
-      patientList = Center(child: Text(emptyMessage));
+      patientList = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: _accent.withValues(alpha: 0.10),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.inbox_rounded, color: _accent, size: 34),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              emptyMessage,
+              style: const TextStyle(
+                color: Color(0xFF47607A),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
     } else {
       patientList = RefreshIndicator(
         onRefresh: _loadPatients,
@@ -208,11 +343,21 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
       children: [
         if (onAdd != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: FilledButton.icon(
               onPressed: onAdd,
+              style: FilledButton.styleFrom(
+                backgroundColor: _accent,
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
               icon: const Icon(Icons.person_add_alt_1_rounded),
-              label: Text(addButtonLabel ?? 'إضافة مريض'),
+              label: Text(
+                addButtonLabel ?? 'إضافة مريض',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
             ),
           ),
         Expanded(child: patientList),
@@ -339,14 +484,143 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
     );
   }
 
+  Widget _headerBanner() {
+    final active = _patients
+        .where((p) => !p.isEmergency && p.dischargeDate == null)
+        .length;
+    final emergency = _patients
+        .where((p) => p.isEmergency && p.dischargeDate == null)
+        .length;
+    final discharged = _patients.where((p) => p.dischargeDate != null).length;
+    final accent = _accent;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [accent, const Color(0xFF22A38A)],
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+        ),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.30),
+            blurRadius: 20,
+            offset: const Offset(0, 9),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.20),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: const Icon(
+                  Icons.local_hospital_rounded,
+                  color: Colors.white,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  _departmentName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _bannerStat('في الحجز', active, Icons.bed_rounded),
+              const SizedBox(width: 8),
+              _bannerStat('حالات طوارئ', emergency, Icons.emergency_rounded),
+              const SizedBox(width: 8),
+              _bannerStat('تم الخروج', discharged, Icons.logout_rounded),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bannerStat(String label, int value, IconData icon) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.white, size: 17),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$value',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    height: 1.1,
+                  ),
+                ),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Tab _tab(IconData icon, String label) => Tab(
+    height: 42,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [Icon(icon, size: 18), const SizedBox(width: 6), Text(label)],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: DefaultTabController(
-        length: 4,
+        length: 5,
         child: Scaffold(
-          backgroundColor: const Color(0xFFF5F7FB),
+          backgroundColor: const Color(0xFFF2F6FB),
           appBar: AppBar(
             title: Text('قوائم $_departmentName'),
             actions: [
@@ -361,12 +635,14 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
           body: SafeArea(
             child: Column(
               children: [
+                _headerBanner(),
                 Container(
-                  margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                  padding: const EdgeInsets.all(6),
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  padding: const EdgeInsets.all(5),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: const Color(0xFFE1EAF3)),
                     boxShadow: const [
                       BoxShadow(
                         color: Color(0x14000000),
@@ -377,25 +653,28 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
                   ),
                   child: TabBar(
                     isScrollable: true,
+                    tabAlignment: TabAlignment.start,
                     indicator: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF1E6FD9), Color(0xFF22A38A)],
+                      gradient: LinearGradient(
+                        colors: [_accent, const Color(0xFF22A38A)],
                       ),
                       borderRadius: BorderRadius.circular(18),
                     ),
+                    indicatorSize: TabBarIndicatorSize.tab,
                     labelColor: Colors.white,
                     unselectedLabelColor: const Color(0xFF47607A),
+                    labelStyle: const TextStyle(fontWeight: FontWeight.w800),
                     dividerColor: Colors.transparent,
                     splashBorderRadius: BorderRadius.circular(18),
-                    tabs: const [
-                      Tab(text: 'حجز نشط'),
-                      Tab(text: 'طوارئ'),
-                      Tab(text: 'خروج'),
-                      Tab(text: 'قائمة العمليات'),
+                    tabs: [
+                      _tab(Icons.bed_rounded, 'حجز نشط'),
+                      _tab(Icons.emergency_rounded, 'طوارئ'),
+                      _tab(Icons.logout_rounded, 'خروج'),
+                      _tab(Icons.event_note_rounded, 'قائمة العمليات'),
+                      _tab(Icons.calendar_month_rounded, 'الجداول'),
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
                 Expanded(
                   child: TabBarView(
                     children: [
@@ -403,6 +682,11 @@ class _PatientFollowUpSheetPageState extends State<PatientFollowUpSheetPage> {
                       _emergencyTab(),
                       _dischargeTab(),
                       _operationListsTab(),
+                      DepartmentSchedulesTab(
+                        repository: _repository,
+                        department: widget.department,
+                        accent: _accent,
+                      ),
                     ],
                   ),
                 ),

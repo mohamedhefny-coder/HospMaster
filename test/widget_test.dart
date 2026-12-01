@@ -1,7 +1,13 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hospmaster/main.dart';
+import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
+import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
+import 'package:hospmaster/surgery/department_schedule.dart';
 import 'package:hospmaster/surgery/oncology_surgery_page.dart';
 import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
 import 'package:hospmaster/surgery/patient_profile_page.dart';
@@ -142,6 +148,35 @@ void main() {
       expect(find.byType(PatientDetailsPage), findsOneWidget);
     },
   );
+
+  testWidgets('schedules tab shows the current month card and its sections', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PatientFollowUpSheetPage(
+          repository: DemoSurgeryPatientRepository(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('الجداول'));
+    await tester.pumpAndSettle();
+
+    final monthTitle =
+        'جداول شهر ${scheduleMonthName(scheduleMonthOf(DateTime.now()))}';
+    expect(find.text(monthTitle), findsOneWidget);
+    expect(find.text('الشهر الحالي'), findsOneWidget);
+
+    await tester.tap(find.text(monthTitle));
+    await tester.pumpAndSettle();
+
+    expect(find.text('جدول الطوارئ'), findsOneWidget);
+    expect(find.text('جدول الداخلي'), findsOneWidget);
+    expect(find.text('جدول العيادات'), findsOneWidget);
+    expect(find.byIcon(Icons.add_photo_alternate_rounded), findsNWidgets(3));
+  });
 
   testWidgets('a surgery sheet lists patients only for its department', (
     WidgetTester tester,
@@ -471,18 +506,124 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('عيادة النسا والتوليد'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Add patient'));
+    expect(
+      find.text('Obstetrics & Gynecology  ·  عيادة النسا والتوليد'),
+      findsNothing,
+    );
+    expect(find.text('العودة إلى العيادات'), findsNothing);
+    expect(find.byTooltip('Back to clinics'), findsOneWidget);
+    expect(find.byTooltip('Add patient'), findsOneWidget);
+    expect(find.byKey(const ValueKey('obgyn-patient-search')), findsOneWidget);
+    await tester.tap(find.byTooltip('Add patient'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('حفظ ملف المريضة'));
+    await tester.tap(find.text('Save patient file'));
     await tester.pumpAndSettle();
-    expect(find.text('هذا الحقل مطلوب'), findsOneWidget);
+    expect(find.text('This field is required'), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField).first, 'Salma Ali');
-    await tester.tap(find.text('حفظ ملف المريضة'));
+    final ageField = find.byType(TextFormField).at(1);
+    await tester.ensureVisible(ageField);
+    await tester.enterText(ageField, '28');
+    final phoneField = find.byType(TextFormField).at(2);
+    await tester.ensureVisible(phoneField);
+    await tester.enterText(phoneField, '01012345678');
+    final drugHistoryField = find.widgetWithText(TextFormField, 'Drug history');
+    await tester.scrollUntilVisible(
+      drugHistoryField,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(drugHistoryField, 'Iron and folic acid');
+    final operativeHistoryField = find.widgetWithText(
+      TextFormField,
+      'Operative history',
+    );
+    await tester.scrollUntilVisible(
+      operativeHistoryField,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(operativeHistoryField, 'Appendectomy');
+    await tester.tap(find.text('Save patient file'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Salma Ali'), findsOneWidget);
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+    expect(find.textContaining('Antenatal'), findsOneWidget);
+    expect(find.text('28 yrs'), findsOneWidget);
+    expect(find.textContaining('01012345678'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            RegExp(r'^\d+w \d+d$').hasMatch(widget.data ?? ''),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('EDD:'), findsNothing);
+    expect(
+      find.textContaining('Drug history: Iron and folic acid'),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('Operative history: Appendectomy'),
+      findsNothing,
+    );
+
+    final patientSearch = find.byKey(const ValueKey('obgyn-patient-search'));
+    await tester.enterText(patientSearch, 'unknown patient');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsNothing);
+    await tester.enterText(patientSearch, 'sAlMa');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+    await tester.enterText(patientSearch, '01012345678');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+
+    expect(find.text("Today's visits"), findsOneWidget);
+    expect(find.text('Visit reason'), findsOneWidget);
+    final visitsTab = find.ancestor(
+      of: find.text("Today's visits"),
+      matching: find.byType(InkWell),
+    );
+    final reasonTab = find.ancestor(
+      of: find.text('Visit reason'),
+      matching: find.byType(InkWell),
+    );
+    final visitsTabPosition = tester.getCenter(visitsTab);
+    final reasonTabPosition = tester.getCenter(reasonTab);
+    expect((visitsTabPosition.dy - reasonTabPosition.dy).abs(), lessThan(2));
+
+    await tester.tap(find.text('Visit reason'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Gynecology'));
+    await tester.tap(find.text('Gynecology'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsNothing);
+    await tester.ensureVisible(find.text('Antenatal'));
+    await tester.tap(find.text('Antenatal'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+
+    await tester.tap(find.text("Today's visits"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('This week'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+    await tester.tap(find.text('This month'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+    await tester.tap(find.text('Custom range'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select visit date range'), findsOneWidget);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Salma Ali'), findsOneWidget);
+
     expect(tester.takeException(), isNull);
   });
 
@@ -505,6 +646,80 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Yassin Omar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('loads and saves OB/GYN patients through its repository', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final today = DateTime.now();
+    final repository = _FakeObgynPatientRepository([
+      ClinicPatient(
+        name: 'Existing patient',
+        age: '34',
+        visitType: 'Antenatal',
+        createdAt: today,
+        pregnant: true,
+        lmp: today.subtract(const Duration(days: 70)),
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HospitalDashboard(
+          isGuest: false,
+          services: {HospService.obgynClinic},
+          obgynPatientRepository: repository,
+        ),
+      ),
+    );
+    await tester.tap(find.text('إدارة العيادات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('عيادة النسا والتوليد'));
+    await tester.pumpAndSettle();
+
+    expect(repository.fetchCount, 1);
+    expect(find.textContaining('Existing patient'), findsOneWidget);
+    expect(find.text('34 yrs'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            RegExp(r'^\d+w \d+d$').hasMatch(widget.data ?? ''),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('EDD '), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Add patient'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'New patient');
+    final ageField = find.byType(TextFormField).at(1);
+    await tester.ensureVisible(ageField);
+    await tester.enterText(ageField, '31');
+    final phoneField = find.byType(TextFormField).at(2);
+    await tester.ensureVisible(phoneField);
+    await tester.enterText(phoneField, '+201012345678');
+    await tester.tap(find.text('Save patient file'));
+    await tester.pumpAndSettle();
+
+    expect(repository.savedPatients, hasLength(1));
+    expect(repository.savedPatients.single.name, 'New patient');
+    expect(repository.savedPatients.single.id, 'saved-patient');
+    expect(find.textContaining('New patient'), findsOneWidget);
+    expect(find.text('31 yrs'), findsOneWidget);
+
+    await tester.tap(find.textContaining('New patient'));
+    await tester.pumpAndSettle();
+    expect(find.text('ملف المريضة · Patient profile'), findsOneWidget);
+    expect(find.text('+201012345678'), findsNothing);
+    expect(find.byTooltip('Call patient'), findsOneWidget);
+    expect(find.byTooltip('WhatsApp'), findsOneWidget);
+    await tester.ensureVisible(find.text('الصور · Photos'));
+    expect(find.text('إضافة'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -896,6 +1111,54 @@ void main() {
       const Color(0xFFB91C1C),
     );
   });
+}
+
+class _FakeObgynPatientRepository implements ObgynPatientRepository {
+  _FakeObgynPatientRepository(Iterable<ClinicPatient> initialPatients)
+    : patients = List.of(initialPatients);
+
+  final List<ClinicPatient> patients;
+  final List<ClinicPatient> savedPatients = [];
+  int fetchCount = 0;
+
+  @override
+  Future<List<ClinicPatient>> fetchPatients() async {
+    fetchCount++;
+    return List.of(patients);
+  }
+
+  @override
+  Future<ClinicPatient> savePatient(ClinicPatient patient) async {
+    final saved = ClinicPatient.fromJson({
+      ...patient.toJson(),
+      'id': 'saved-patient',
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    });
+    savedPatients.add(saved);
+    patients.insert(0, saved);
+    return saved;
+  }
+
+  final Map<String, List<String>> storedImages = {};
+
+  @override
+  Future<String> uploadImage(
+    String patientId,
+    Uint8List bytes,
+    String fileName,
+    String contentType,
+  ) async => '$patientId/$fileName';
+
+  @override
+  Future<String> imageUrl(String path) async => 'https://example.test/$path';
+
+  @override
+  Future<void> updateImages(String patientId, List<String> images) async {
+    storedImages[patientId] = images;
+  }
+
+  @override
+  Future<void> removeImages(List<String> paths) async {}
 }
 
 class _FakePatientRepository extends SurgeryPatientRepository {

@@ -3,12 +3,17 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'department_schedule.dart';
 import 'patient_record.dart';
 import 'supabase_config.dart';
 
 /// Turns Supabase errors into a short Arabic message the user can act on.
 String describeSupabaseError(Object error) {
   final text = '$error';
+  if (text.contains('department_schedules')) {
+    return 'جدول department_schedules غير موجود. شغّل ملف '
+        'supabase/migrations/20261201_department_schedules.sql ثم أعد المحاولة.';
+  }
   if (text.contains('PGRST205') || text.contains('surgery_patients')) {
     return 'جدول surgery_patients غير موجود في Supabase. شغّل ملف '
         'supabase/migrations/20261025_surgery_patients.sql في SQL Editor ثم أعد المحاولة.';
@@ -52,6 +57,7 @@ class SurgeryPatientRepository {
 
   static const String _tableName = 'surgery_patients';
   static const String _bucketName = 'surgery_patient_files';
+  static const String _schedulesTable = 'department_schedules';
   static const Duration _requestTimeout = Duration(seconds: 45);
 
   Future<List<PatientRecord>> fetchPatients(String department) async {
@@ -148,6 +154,40 @@ class SurgeryPatientRepository {
         .timeout(_requestTimeout);
   }
 
+  Future<List<DepartmentSchedule>> fetchSchedules(String department) async {
+    final response = await _client
+        .from(_schedulesTable)
+        .select()
+        .eq('department', department)
+        .order('created_at', ascending: true)
+        .timeout(_requestTimeout);
+    return [
+      for (final row in response as List<dynamic>)
+        ?DepartmentSchedule.tryFromJson(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  Future<DepartmentSchedule> addSchedule(DepartmentSchedule schedule) async {
+    final response = await _client
+        .from(_schedulesTable)
+        .insert(schedule.toJson())
+        .select()
+        .single()
+        .timeout(_requestTimeout);
+    return DepartmentSchedule.tryFromJson(Map<String, dynamic>.from(response))!;
+  }
+
+  Future<void> deleteSchedule(DepartmentSchedule schedule) async {
+    final id = schedule.id;
+    if (id == null) return;
+    await _client
+        .from(_schedulesTable)
+        .delete()
+        .eq('id', id)
+        .timeout(_requestTimeout);
+    await removeFiles([schedule.imagePath]);
+  }
+
   Future<void> removeFiles(List<String> paths) async {
     if (paths.isEmpty) return;
     try {
@@ -223,4 +263,32 @@ class DemoSurgeryPatientRepository extends SurgeryPatientRepository {
   @override
   Future<void> removeFiles(List<String> paths) async =>
       paths.forEach(_files.remove);
+
+  final List<DepartmentSchedule> _schedules = [];
+
+  @override
+  Future<List<DepartmentSchedule>> fetchSchedules(String department) async => [
+    for (final schedule in _schedules)
+      if (schedule.department == department) schedule,
+  ];
+
+  @override
+  Future<DepartmentSchedule> addSchedule(DepartmentSchedule schedule) async {
+    final saved = DepartmentSchedule(
+      id: 'demo-schedule-${_nextId++}',
+      department: schedule.department,
+      month: schedule.month,
+      section: schedule.section,
+      imagePath: schedule.imagePath,
+      createdAt: DateTime.now(),
+    );
+    _schedules.add(saved);
+    return saved;
+  }
+
+  @override
+  Future<void> deleteSchedule(DepartmentSchedule schedule) async {
+    _schedules.removeWhere((item) => item.id == schedule.id);
+    await removeFiles([schedule.imagePath]);
+  }
 }

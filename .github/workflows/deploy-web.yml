@@ -40,7 +40,7 @@ jobs:
       - name: Build web
         run: >
           flutter build web --release
-          --base-href "/${{ github.event.repository.name }}/"
+          --base-href "/"
           --dart-define=HOSPMASTER_SUPABASE_URL=${{ secrets.HOSPMASTER_SUPABASE_URL }}
           --dart-define=HOSPMASTER_SUPABASE_PUBLISHABLE_KEY=${{ secrets.HOSPMASTER_SUPABASE_PUBLISHABLE_KEY }}
 
