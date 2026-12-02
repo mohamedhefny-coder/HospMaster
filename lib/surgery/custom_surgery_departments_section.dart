@@ -70,9 +70,6 @@ class _CustomSurgeryDepartmentsSectionState
     try {
       await widget.createDepartment(name.trim());
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('تمت إضافة القسم الجراحي')));
       await _load();
     } catch (error) {
       if (!mounted) return;
@@ -99,7 +96,7 @@ class _CustomSurgeryDepartmentsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 22),
+        const SizedBox(height: 12),
         Row(
           children: [
             const Expanded(
@@ -107,7 +104,7 @@ class _CustomSurgeryDepartmentsSectionState
                 'أقسام جراحية إضافية',
                 style: TextStyle(
                   color: Color(0xFF172B4D),
-                  fontSize: 17,
+                  fontSize: 16,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -120,7 +117,7 @@ class _CustomSurgeryDepartmentsSectionState
               ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         if (_error != null)
           Row(
             children: [
@@ -144,12 +141,12 @@ class _CustomSurgeryDepartmentsSectionState
           )
         else
           Wrap(
-            spacing: 16,
-            runSpacing: 16,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               for (var index = 0; index < visibleDepartments.length; index++)
                 SizedBox(
-                  width: widget.wide ? 310 : double.infinity,
+                  width: widget.wide ? 250 : double.infinity,
                   child: widget.cardBuilder(
                     title: visibleDepartments[index].name,
                     arabicTitle: visibleDepartments[index].name,

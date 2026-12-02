@@ -192,6 +192,34 @@ void main() {
     expect(find.text('الجراحة العامة'), findsNothing);
   });
 
+  testWidgets('department manager uses compact department cards', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HospitalDashboard(
+          services: <HospService>{HospService.oncologySurgery},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('إدارة المستشفيات'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('إدارة الأقسام'));
+    await tester.tap(find.text('إدارة الأقسام'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Oncology Surgery'), findsNothing);
+    final card = find
+        .ancestor(
+          of: find.text('جراحة الأورام'),
+          matching: find.byType(Material),
+        )
+        .first;
+    expect(tester.getSize(card).height, lessThan(90));
+  });
+
   testWidgets('dashboard and medical formulas stay Arabic without selectors', (
     tester,
   ) async {

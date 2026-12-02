@@ -516,7 +516,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       AppTab.patients => _patientsCard(),
     };
     return SingleChildScrollView(
-      padding: EdgeInsets.all(wide ? 30 : 16),
+      padding: EdgeInsets.all(
+        _tab == AppTab.departments ? (wide ? 16 : 10) : (wide ? 30 : 16),
+      ),
       child: content,
     );
   }
@@ -866,32 +868,28 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           style: TextButton.styleFrom(
             alignment: AlignmentDirectional.centerStart,
             foregroundColor: teal,
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            visualDensity: VisualDensity.compact,
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 4),
         Text(
           tr('إدارة الأقسام', 'Departments Management'),
           style: const TextStyle(
             color: Color(0xFF172B4D),
-            fontSize: 19,
+            fontSize: 18,
             fontWeight: FontWeight.bold,
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          tr('اختر القسم الذي ترغب في إدارته', 'Choose a department to manage'),
-          style: const TextStyle(color: Color(0xFF718096), fontSize: 12),
-        ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 8),
         Wrap(
-          spacing: 16,
-          runSpacing: 16,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             for (final service in HospService.surgicalDepartments)
               if (_can(service))
                 SizedBox(
-                  width: wide ? 310 : double.infinity,
+                  width: wide ? 250 : double.infinity,
                   child: _managerCard(
                     title: service.englishName,
                     arabicTitle: service.arabicName,
@@ -901,6 +899,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     colors: service == HospService.oncologySurgery
                         ? const [Color(0xFF7A4CB3), Color(0xFF513086)]
                         : const [Color(0xFF1E6FD9), Color(0xFF22A38A)],
+                    compact: true,
                     onTap: () => _openSurgeryPage(
                       (_) => PatientFollowUpSheetPage(
                         repository: widget.isGuest
@@ -932,7 +931,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             _demoSurgeryDepartments.add(department);
             return department;
           },
-          cardBuilder: _managerCard,
+          cardBuilder: _compactManagerCard,
           onOpen: (department) => _openSurgeryPage(
             (_) => PatientFollowUpSheetPage(
               repository: widget.isGuest ? _demoSurgeryRepository : null,
@@ -1081,8 +1080,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     required IconData icon,
     required List<Color> colors,
     required VoidCallback onTap,
+    bool compact = false,
   }) {
-    const radius = 26.0;
+    final radius = compact ? 16.0 : 26.0;
     return Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(radius),
@@ -1099,9 +1099,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             borderRadius: BorderRadius.circular(radius),
             boxShadow: [
               BoxShadow(
-                color: colors.last.withValues(alpha: 0.35),
-                blurRadius: 24,
-                offset: const Offset(0, 12),
+                color: colors.last.withValues(alpha: compact ? 0.2 : 0.35),
+                blurRadius: compact ? 12 : 24,
+                offset: Offset(0, compact ? 5 : 12),
               ),
             ],
           ),
@@ -1120,11 +1120,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   child: _decorCircle(130, 0.07),
                 ),
                 PositionedDirectional(
-                  top: 14,
-                  end: 14,
+                  top: compact ? 8 : 14,
+                  end: compact ? 8 : 14,
                   child: Container(
-                    width: 30,
-                    height: 30,
+                    width: compact ? 24 : 30,
+                    height: compact ? 24 : 30,
                     decoration: const BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
@@ -1132,12 +1132,12 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     child: Icon(
                       _rtl ? Icons.arrow_back : Icons.arrow_forward,
                       color: colors.last,
-                      size: 17,
+                      size: compact ? 14 : 17,
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.all(compact ? 10 : 16),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1145,22 +1145,28 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                       Row(
                         children: [
                           Container(
-                            width: 46,
-                            height: 46,
+                            width: compact ? 38 : 46,
+                            height: compact ? 38 : 46,
                             decoration: BoxDecoration(
                               color: Colors.white.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(
+                                compact ? 11 : 14,
+                              ),
                               border: Border.all(
                                 color: Colors.white.withValues(alpha: 0.35),
                               ),
                             ),
-                            child: Icon(icon, color: Colors.white, size: 26),
+                            child: Icon(
+                              icon,
+                              color: Colors.white,
+                              size: compact ? 22 : 26,
+                            ),
                           ),
-                          const SizedBox(width: 12),
+                          SizedBox(width: compact ? 8 : 12),
                           Expanded(
                             child: Padding(
-                              padding: const EdgeInsetsDirectional.only(
-                                end: 34,
+                              padding: EdgeInsetsDirectional.only(
+                                end: compact ? 28 : 34,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1168,57 +1174,60 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                                   Text(
                                     arabicTitle,
                                     textDirection: TextDirection.rtl,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: Colors.white,
-                                      fontSize: 19,
+                                      fontSize: compact ? 16 : 19,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
-                                  Text(
-                                    title,
-                                    textDirection: TextDirection.ltr,
-                                    style: const TextStyle(
-                                      color: Color(0xFFD6F4FC),
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.3,
+                                  if (!compact)
+                                    Text(
+                                      title,
+                                      textDirection: TextDirection.ltr,
+                                      style: const TextStyle(
+                                        color: Color(0xFFD6F4FC),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.3,
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Container(
-                        height: 1,
-                        color: Colors.white.withValues(alpha: 0.25),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        arabicDescription,
-                        textDirection: TextDirection.rtl,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFE9F6FA),
-                          fontSize: 11.5,
-                          height: 1.4,
+                      if (!compact) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          height: 1,
+                          color: Colors.white.withValues(alpha: 0.25),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        description,
-                        textDirection: TextDirection.ltr,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFBFE3EE),
-                          fontSize: 10.5,
-                          height: 1.4,
+                        const SizedBox(height: 8),
+                        Text(
+                          arabicDescription,
+                          textDirection: TextDirection.rtl,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFFE9F6FA),
+                            fontSize: 11.5,
+                            height: 1.4,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 2),
+                        Text(
+                          description,
+                          textDirection: TextDirection.ltr,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFFBFE3EE),
+                            fontSize: 10.5,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1229,6 +1238,25 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       ),
     );
   }
+
+  Widget _compactManagerCard({
+    required String title,
+    required String arabicTitle,
+    required String arabicDescription,
+    required String description,
+    required IconData icon,
+    required List<Color> colors,
+    required VoidCallback onTap,
+  }) => _managerCard(
+    title: title,
+    arabicTitle: arabicTitle,
+    arabicDescription: arabicDescription,
+    description: description,
+    icon: icon,
+    colors: colors,
+    onTap: onTap,
+    compact: true,
+  );
 
   Widget _heroChip(IconData icon, String label) {
     return Container(

@@ -59,6 +59,29 @@ String formatPatientTime(DateTime date) {
   return '$hour:$minute';
 }
 
+const _arabicWeekdays = [
+  'الإثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+  'السبت',
+  'الأحد',
+];
+
+String formatPatientWeekday(DateTime date) =>
+    _arabicWeekdays[date.weekday - DateTime.monday];
+
+/// 12-hour clock with the Arabic ص/م suffix, e.g. `07:45` and `م`.
+({String time, String period}) formatPatientTime12(DateTime date) {
+  final hour = date.hour % 12 == 0 ? 12 : date.hour % 12;
+  final minute = date.minute.toString().padLeft(2, '0');
+  return (
+    time: '${hour.toString().padLeft(2, '0')}:$minute',
+    period: date.hour < 12 ? 'ص' : 'م',
+  );
+}
+
 String? _patientDateJson(DateTime? date) => date == null
     ? null
     : DateTime(date.year, date.month, date.day).toIso8601String();
@@ -66,6 +89,15 @@ String? _patientDateJson(DateTime? date) => date == null
 String patientVitalAuditKey(DateTime date, VitalShift shift, String field) {
   final day = DateTime(date.year, date.month, date.day);
   return 'vital_readings:${formatPatientDate(day)}:${shift.name}:$field';
+}
+
+bool isBloodPressureOutsideNormalRange(String value) {
+  final parts = value.split('/');
+  if (parts.length != 2) return false;
+  final systolic = double.tryParse(parts[0].trim().replaceAll(',', '.'));
+  final diastolic = double.tryParse(parts[1].trim().replaceAll(',', '.'));
+  if (systolic == null || diastolic == null) return false;
+  return systolic < 90 || systolic > 145 || diastolic < 50 || diastolic > 95;
 }
 
 typedef PatientAgeParts = ({int years, int months, int days});
@@ -301,6 +333,43 @@ class VitalReading {
   }
 }
 
+/// Drains and physical examination recorded for one shift of one day.
+class DailyPatientAssessment {
+  final DateTime date;
+  final VitalShift shift;
+  final List<DrainRecord> drains;
+  final String physicalExamination;
+
+  const DailyPatientAssessment({
+    required this.date,
+    this.shift = VitalShift.morning,
+    this.drains = const [],
+    this.physicalExamination = '',
+  });
+
+  factory DailyPatientAssessment.fromJson(Map<String, dynamic> json) {
+    final parsedDate = DateTime.tryParse('${json['date']}') ?? DateTime.now();
+    return DailyPatientAssessment(
+      date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
+      shift: VitalShift.values.firstWhere(
+        (shift) => shift.name == json['shift'],
+        orElse: () => VitalShift.morning,
+      ),
+      drains: _mapList(
+        json['drains'],
+      ).map(DrainRecord.fromJson).toList(growable: false),
+      physicalExamination: '${json['physical_examination'] ?? ''}',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'date': _patientDateJson(date),
+    'shift': shift.name,
+    'drains': drains.map((drain) => drain.toJson()).toList(),
+    'physical_examination': physicalExamination,
+  };
+}
+
 class DoctorOrder {
   final String text;
   final DateTime createdAt;
@@ -347,26 +416,51 @@ class DoctorOrder {
   }
 }
 
-/// A lab or imaging study with its typed result and optional attachment.
+/// One uploaded image attached to a lab or imaging study.
+class PatientAttachment {
+  final String path;
+  final String name;
+
+  const PatientAttachment({required this.path, required this.name});
+
+  Map<String, dynamic> toJson() => {'path': path, 'name': name};
+}
+
+/// A lab or imaging study with its typed result and any number of images.
 class PatientTest {
   final String name;
   final String result;
-  final String? imagePath;
-  final String? imageName;
+  final List<PatientAttachment> images;
 
   const PatientTest({
     required this.name,
     this.result = '',
-    this.imagePath,
-    this.imageName,
+    this.images = const [],
   });
 
   factory PatientTest.fromJson(Map<String, dynamic> json) {
+    final images = <PatientAttachment>[
+      for (final item in _mapList(json['images']))
+        if ('${item['path'] ?? ''}'.isNotEmpty)
+          PatientAttachment(
+            path: '${item['path']}',
+            name: '${item['name'] ?? ''}',
+          ),
+    ];
+    // Studies saved before multi-image support keep their single image.
+    final legacyPath = json['image_path'] as String?;
+    if (images.isEmpty && legacyPath != null && legacyPath.isNotEmpty) {
+      images.add(
+        PatientAttachment(
+          path: legacyPath,
+          name: (json['image_name'] as String?) ?? legacyPath.split('/').last,
+        ),
+      );
+    }
     return PatientTest(
       name: '${json['name'] ?? ''}',
       result: '${json['result'] ?? ''}',
-      imagePath: json['image_path'] as String?,
-      imageName: json['image_name'] as String?,
+      images: images,
     );
   }
 
@@ -374,8 +468,7 @@ class PatientTest {
     return {
       'name': name,
       'result': result,
-      'image_path': imagePath,
-      'image_name': imageName,
+      'images': images.map((image) => image.toJson()).toList(),
     };
   }
 }
@@ -433,6 +526,7 @@ class PatientRecord {
   final List<VitalReading> vitalReadings;
   final List<DrainRecord> drains;
   final String physicalExamination;
+  final List<DailyPatientAssessment> dailyAssessments;
   final List<PatientTest> labs;
   final List<PatientTest> imaging;
   final String lastOperativeDetails;
@@ -470,6 +564,7 @@ class PatientRecord {
     this.vitalReadings = const [],
     this.drains = const [],
     this.physicalExamination = '',
+    this.dailyAssessments = const [],
     this.labs = const [],
     this.imaging = const [],
     this.lastOperativeDetails = '',
@@ -509,6 +604,7 @@ class PatientRecord {
     for (final reading in vitalReadings) ..._vitalReadingAuditValues(reading),
     'drains': drains.map((item) => item.toJson()).toList(),
     'physical_examination': physicalExamination,
+    'daily_assessments': dailyAssessments.map((item) => item.toJson()).toList(),
     'labs': labs.map((item) => item.toJson()).toList(),
     'imaging': imaging.map((item) => item.toJson()).toList(),
     'last_operative_details': lastOperativeDetails,
@@ -551,6 +647,7 @@ class PatientRecord {
     List<DoctorOrder>? doctorOrders,
     List<DrainRecord>? drains,
     String? physicalExamination,
+    List<DailyPatientAssessment>? dailyAssessments,
     Map<String, PatientFieldAudit>? fieldAudit,
     DateTime? admissionDate,
     DateTime? dischargeDate,
@@ -581,6 +678,7 @@ class PatientRecord {
       vitalReadings: vitalReadings,
       drains: drains ?? this.drains,
       physicalExamination: physicalExamination ?? this.physicalExamination,
+      dailyAssessments: dailyAssessments ?? this.dailyAssessments,
       labs: labs,
       imaging: imaging,
       lastOperativeDetails: lastOperativeDetails,
@@ -604,7 +702,8 @@ class PatientRecord {
   /// Storage paths of every file attached to this patient.
   List<String> get filePaths => [
     ?photoPath,
-    for (final test in [...labs, ...imaging]) ?test.imagePath,
+    for (final test in [...labs, ...imaging])
+      for (final image in test.images) image.path,
   ];
 
   factory PatientRecord.fromJson(Map<String, dynamic> json) {
@@ -635,13 +734,28 @@ class PatientRecord {
       symptoms: _stringList(details['symptoms']),
       pastHistory: _stringList(details['past_history']),
       operationHistory: _stringList(details['operation_history']),
-      vitalReadings: _mapList(
-        details['vital_readings'],
-      ).map(VitalReading.fromJson).toList(growable: false),
+      vitalReadings:
+          _mapList(
+            details['vital_readings'],
+          ).map(VitalReading.fromJson).toList()..sort((a, b) {
+            final byDate = a.date.compareTo(b.date);
+            return byDate != 0
+                ? byDate
+                : a.shift.index.compareTo(b.shift.index);
+          }),
       drains: _mapList(
         details['drains'],
       ).map(DrainRecord.fromJson).toList(growable: false),
       physicalExamination: '${details['physical_examination'] ?? ''}',
+      dailyAssessments:
+          _mapList(
+            details['daily_assessments'],
+          ).map(DailyPatientAssessment.fromJson).toList()..sort((a, b) {
+            final byDate = a.date.compareTo(b.date);
+            return byDate != 0
+                ? byDate
+                : a.shift.index.compareTo(b.shift.index);
+          }),
       labs: _mapList(
         details['labs'],
       ).map(PatientTest.fromJson).toList(growable: false),
@@ -652,9 +766,9 @@ class PatientRecord {
       currentTreatment: '${details['current_treatment'] ?? ''}',
       currentTreatmentDetail: '${details['current_treatment_detail'] ?? ''}',
       currentDose: '${details['current_dose'] ?? ''}',
-      doctorOrders: _mapList(
-        details['doctor_orders'],
-      ).map(DoctorOrder.fromJson).toList(growable: false),
+      doctorOrders:
+          _mapList(details['doctor_orders']).map(DoctorOrder.fromJson).toList()
+            ..sort((a, b) => a.createdAt.compareTo(b.createdAt)),
       admissionDate: details['admission_date'] == null
           ? null
           : DateTime.tryParse('${details['admission_date']}'),
@@ -695,6 +809,9 @@ class PatientRecord {
         'vital_readings': vitalReadings.map((item) => item.toJson()).toList(),
         'drains': drains.map((drain) => drain.toJson()).toList(),
         'physical_examination': physicalExamination,
+        'daily_assessments': dailyAssessments
+            .map((item) => item.toJson())
+            .toList(),
         'labs': labs.map((item) => item.toJson()).toList(),
         'imaging': imaging.map((item) => item.toJson()).toList(),
         'last_operative_details': lastOperativeDetails,

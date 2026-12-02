@@ -111,6 +111,146 @@ void main() {
     expect(restored.doctorOrders.single.operationDate, operationDate);
   });
 
+  test(
+    'daily drains and examination persist per day and shift, oldest first',
+    () {
+      final patient = PatientRecord(
+        name: 'مريض تجريبي',
+        fileNumber: '1',
+        roomNumber: '2',
+        diagnosis: '',
+        statusLabel: '',
+        accentColor: const Color(0xFF1E6FD9),
+        // Deliberately newest first: loading must reorder to oldest first.
+        dailyAssessments: [
+          DailyPatientAssessment(
+            date: DateTime(2026, 12, 2),
+            shift: VitalShift.evening,
+            physicalExamination: 'تحسن بالفحص',
+          ),
+          DailyPatientAssessment(
+            date: DateTime(2026, 12, 1),
+            shift: VitalShift.evening,
+            physicalExamination: 'مساء',
+          ),
+          DailyPatientAssessment(
+            date: DateTime(2026, 12, 1),
+            drains: [DrainRecord(name: 'JP', nature: 'Serous', volume: '30')],
+            physicalExamination: 'بطن لين',
+          ),
+        ],
+        vitalReadings: [
+          VitalReading(
+            date: DateTime(2026, 12, 2),
+            shift: VitalShift.morning,
+            bp: '120/80',
+            hr: '',
+            rr: '',
+            spo2: '',
+            temp: '',
+            consciousLevel: '',
+          ),
+          VitalReading(
+            date: DateTime(2026, 12, 1),
+            shift: VitalShift.evening,
+            bp: '110/70',
+            hr: '',
+            rr: '',
+            spo2: '',
+            temp: '',
+            consciousLevel: '',
+          ),
+        ],
+        doctorOrders: [
+          DoctorOrder(text: 'حديث', createdAt: DateTime(2026, 12, 2, 9)),
+          DoctorOrder(text: 'قديم', createdAt: DateTime(2026, 12, 1, 9)),
+        ],
+      );
+
+      final restored = PatientRecord.fromJson(patient.toJson());
+
+      expect(
+        [
+          for (final item in restored.dailyAssessments)
+            (item.date.day, item.shift, item.physicalExamination),
+        ],
+        [
+          (1, VitalShift.morning, 'بطن لين'),
+          (1, VitalShift.evening, 'مساء'),
+          (2, VitalShift.evening, 'تحسن بالفحص'),
+        ],
+      );
+      expect(restored.dailyAssessments.first.drains.single.volume, '30');
+      expect(restored.dailyAssessments.last.drains, isEmpty);
+      expect(restored.vitalReadings.map((reading) => reading.bp), [
+        '110/70',
+        '120/80',
+      ]);
+      expect(restored.doctorOrders.map((order) => order.text), [
+        'قديم',
+        'حديث',
+      ]);
+    },
+  );
+
+  test('a lab keeps several images and still reads the old single image', () {
+    final lab = PatientTest(
+      name: 'CBC',
+      images: const [
+        PatientAttachment(path: 'a/1.jpg', name: '1.jpg'),
+        PatientAttachment(path: 'a/2.jpg', name: '2.jpg'),
+      ],
+    );
+    final restored = PatientTest.fromJson(lab.toJson());
+    expect(restored.images.map((image) => image.path), ['a/1.jpg', 'a/2.jpg']);
+
+    final legacy = PatientTest.fromJson({
+      'name': 'CBC',
+      'image_path': 'old/x.jpg',
+      'image_name': 'x.jpg',
+    });
+    expect(legacy.images.single.path, 'old/x.jpg');
+    expect(legacy.images.single.name, 'x.jpg');
+
+    final record = PatientRecord(
+      name: 'مريض',
+      fileNumber: '',
+      roomNumber: '',
+      diagnosis: '',
+      statusLabel: '',
+      accentColor: const Color(0xFF1E6FD9),
+      labs: [lab],
+      imaging: [legacy],
+    );
+    expect(record.filePaths, ['a/1.jpg', 'a/2.jpg', 'old/x.jpg']);
+  });
+
+  test('the 12-hour clock uses ص and م with a 12 at midnight and noon', () {
+    expect(formatPatientTime12(DateTime(2026, 12, 2, 0, 5)), (
+      time: '12:05',
+      period: 'ص',
+    ));
+    expect(formatPatientTime12(DateTime(2026, 12, 2, 12, 0)), (
+      time: '12:00',
+      period: 'م',
+    ));
+    expect(formatPatientTime12(DateTime(2026, 12, 2, 19, 45)), (
+      time: '07:45',
+      period: 'م',
+    ));
+    expect(formatPatientWeekday(DateTime(2026, 12, 2)), 'الأربعاء');
+  });
+
+  test('blood pressure warning thresholds flag only values outside bounds', () {
+    expect(isBloodPressureOutsideNormalRange('90/50'), isFalse);
+    expect(isBloodPressureOutsideNormalRange('145/95'), isFalse);
+    expect(isBloodPressureOutsideNormalRange('89/80'), isTrue);
+    expect(isBloodPressureOutsideNormalRange('146/80'), isTrue);
+    expect(isBloodPressureOutsideNormalRange('100/49'), isTrue);
+    expect(isBloodPressureOutsideNormalRange('100/96'), isTrue);
+    expect(isBloodPressureOutsideNormalRange('120'), isFalse);
+  });
+
   testWidgets('shows guest and subscriber mode cards on launch', (
     WidgetTester tester,
   ) async {
@@ -151,6 +291,129 @@ void main() {
       expect(find.byType(PatientDetailsPage), findsOneWidget);
     },
   );
+
+  testWidgets('patient form navigation jumps between sections', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PatientDetailsPage(
+          isNew: true,
+          patient: const PatientRecord(
+            name: '',
+            fileNumber: '',
+            roomNumber: '',
+            diagnosis: '',
+            statusLabel: 'جديد',
+            accentColor: Color(0xFF1E6FD9),
+          ),
+          repository: DemoSurgeryPatientRepository(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('حفظ المريض'), findsOneWidget);
+    await tester.tap(find.text('التاريخ'));
+    await tester.pumpAndSettle();
+
+    final historyTop = tester.getTopLeft(find.text('history')).dy;
+    expect(historyTop, greaterThan(0));
+    expect(historyTop, lessThan(tester.view.physicalSize.height));
+  });
+
+  testWidgets('morning and evening keep their own drains and examination', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PatientDetailsPage(
+          isNew: true,
+          patient: const PatientRecord(
+            name: '',
+            fileNumber: '',
+            roomNumber: '',
+            diagnosis: '',
+            statusLabel: 'جديد',
+            accentColor: Color(0xFF1E6FD9),
+          ),
+          repository: DemoSurgeryPatientRepository(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('صباحًا'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Name of drain'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Name of drain'),
+      'JP morning',
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Nature'), 'Serous');
+    await tester.enterText(find.widgetWithText(TextField, 'Volume (mL)'), '35');
+    await tester.tap(find.text('إضافة drain'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Examination details'),
+      'morning exam',
+    );
+    expect(find.textContaining('JP morning · Serous'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('مساءً'));
+    await tester.tap(find.text('مساءً'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('JP morning · Serous'), findsNothing);
+    expect(find.text('morning exam'), findsNothing);
+    expect(find.textContaining('سجل المتابعة'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('صباحًا'));
+    await tester.tap(find.text('صباحًا'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('JP morning · Serous'), findsOneWidget);
+    expect(find.text('morning exam'), findsOneWidget);
+  });
+
+  testWidgets('the info mark shows who edited and the 12-hour time', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PatientProfilePage(
+          repository: _FakePatientRepository(),
+          patient: PatientRecord(
+            name: 'مريض تجريبي',
+            fileNumber: '',
+            roomNumber: '',
+            diagnosis: '',
+            statusLabel: '',
+            accentColor: const Color(0xFF1E6FD9),
+            fieldAudit: {
+              'name': PatientFieldAudit(
+                updatedBy: 'د. أحمد',
+                updatedAt: DateTime(2026, 12, 2, 19, 45).toUtc(),
+              ),
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('سجل تعديل: اسم المريض'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('By :'), findsOneWidget);
+    expect(find.text('د. أحمد'), findsOneWidget);
+    expect(find.text('الأربعاء'), findsOneWidget);
+    expect(find.text('2026/12/02'), findsOneWidget);
+    expect(find.text('07:45'), findsOneWidget);
+    expect(find.text('م'), findsOneWidget);
+  });
 
   testWidgets('schedules tab shows the current month card and its sections', (
     WidgetTester tester,
@@ -385,6 +648,16 @@ void main() {
       find.widgetWithText(TextField, 'اسم المريض'),
       'مريض الجراحة العامة',
     );
+    await tester.ensureVisible(find.widgetWithText(TextField, 'الانقباضي'));
+    await tester.tap(find.text('صباحًا'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'الانقباضي'), '120');
+    await tester.enterText(find.widgetWithText(TextField, 'الانبساطي'), '80');
+    tester.testTextInput.hide();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.textContaining('تسجيل قراءة'));
+    await tester.tap(find.textContaining('تسجيل قراءة'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Name of drain'));
     await tester.enterText(
       find.widgetWithText(TextField, 'Name of drain'),
@@ -439,16 +712,27 @@ void main() {
 
     expect(repository.saved, hasLength(1));
     expect(find.text('مريض الجراحة العامة'), findsOneWidget);
-    expect(repository.saved.single.drains.map((drain) => drain.duration), [
-      '18',
-      '12',
-    ]);
+    expect(
+      repository.saved.single.dailyAssessments.single.drains.map(
+        (drain) => drain.duration,
+      ),
+      ['18', '12'],
+    );
+    expect(
+      repository.saved.single.dailyAssessments.single.physicalExamination,
+      'Abdomen soft and non-tender',
+    );
+    expect(
+      repository.saved.single.dailyAssessments.single.date,
+      repository.saved.single.vitalReadings.single.date,
+    );
 
     await tester.tap(find.text('مريض الجراحة العامة'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Drains'), 300);
+    await tester.scrollUntilVisible(find.text('المتابعة اليومية'), 300);
+    await tester.scrollUntilVisible(find.text('المصارف'), 300);
     expect(find.text('JP drain · Serous · 35 mL · 18 hours'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Physical examination'), 300);
+    await tester.scrollUntilVisible(find.text('الفحص السريري'), 300);
     expect(find.text('Abdomen soft and non-tender'), findsOneWidget);
   });
 
@@ -1122,7 +1406,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('البيانات الأساسية'), findsOneWidget);
-    expect(find.text('5 شهر'), findsOneWidget);
+    expect(find.textContaining('5 شهر'), findsOneWidget);
     expect(find.text('الجراحة العامة'), findsNothing);
     expect(find.text('01012345678'), findsNothing);
     expect(find.byTooltip('الاتصال بالمريض'), findsOneWidget);
@@ -1155,9 +1439,7 @@ void main() {
     const sectionBackgrounds = {
       'Complaint': 0xFFFFF1F2,
       'History': 0xFFF3F0FF,
-      'Vital signs': 0xFFEFF6FF,
-      'Drains': 0xFFF0F9FF,
-      'Physical examination': 0xFFFFF7ED,
+      'المتابعة اليومية': 0xFFEFF6FF,
       'التحاليل المعملية': 0xFFECFDF5,
       'الأشعة والفحوصات': 0xFFECFEFF,
       'Last operative details': 0xFFFFF7E6,
@@ -1181,7 +1463,7 @@ void main() {
         }),
       );
       expect(background, findsOneWidget, reason: section.key);
-      if (section.key == 'Vital signs') {
+      if (section.key == 'المتابعة اليومية') {
         expect(
           find.text(
             'الأحمر يعني أن القراءة خارج المجال المرجعي، وليس تشخيصًا.',
@@ -1199,7 +1481,7 @@ void main() {
         );
         expect(
           tester.widget<Text>(find.text('101/66')).style?.color,
-          const Color(0xFFB91C1C),
+          const Color(0xFF16324F),
         );
         expect(
           tester.widget<Text>(find.text('24')).style?.color,
@@ -1225,7 +1507,7 @@ void main() {
         expect(find.text('100'), findsOneWidget);
         final bloodPressureAudit = find
             .byTooltip('سجل تعديل: BP - صباحًا')
-            .first;
+            .last;
         await tester.ensureVisible(bloodPressureAudit);
         await tester.tap(bloodPressureAudit);
         await tester.pumpAndSettle();
@@ -1266,10 +1548,20 @@ void main() {
               VitalReading(
                 date: DateTime(2026, 11, 29),
                 shift: VitalShift.morning,
-                bp: '121/80',
+                bp: '146/95',
                 hr: '101',
                 rr: '18',
                 spo2: '95',
+                temp: '37.0',
+                consciousLevel: 'fully conscious',
+              ),
+              VitalReading(
+                date: DateTime(2026, 11, 29),
+                shift: VitalShift.evening,
+                bp: '90/50',
+                hr: '80',
+                rr: '16',
+                spo2: '98',
                 temp: '37.0',
                 consciousLevel: 'fully conscious',
               ),
@@ -1280,7 +1572,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Vital signs'),
+      find.text('المتابعة اليومية'),
       250,
       scrollable: find.byType(Scrollable).first,
     );
@@ -1294,8 +1586,12 @@ void main() {
       const Color(0xFF16324F),
     );
     expect(
-      tester.widget<Text>(find.text('121/80')).style?.color,
+      tester.widget<Text>(find.text('146/95')).style?.color,
       const Color(0xFFB91C1C),
+    );
+    expect(
+      tester.widget<Text>(find.text('90/50')).style?.color,
+      const Color(0xFF16324F),
     );
   });
 }

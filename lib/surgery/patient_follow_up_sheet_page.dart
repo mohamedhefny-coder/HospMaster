@@ -999,6 +999,14 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   ];
 
   final ImagePicker _imagePicker = ImagePicker();
+  final _basicSectionKey = GlobalKey();
+  final _complaintSectionKey = GlobalKey();
+  final _dailySectionKey = GlobalKey();
+  final _historySectionKey = GlobalKey();
+  final _testsSectionKey = GlobalKey();
+  final _treatmentSectionKey = GlobalKey();
+  final _ordersSectionKey = GlobalKey();
+  int _activeFormSection = 0;
   late final TextEditingController _nameController;
   late final TextEditingController _ageYearsController;
   late final TextEditingController _ageMonthsController;
@@ -1029,6 +1037,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       TextEditingController();
   final List<VitalReading> _vitalReadings = [];
   final List<DrainRecord> _drains = [];
+  final List<DailyPatientAssessment> _dailyAssessments = [];
   final List<DoctorOrder> _doctorOrders = [];
   DateTime? _admissionDate;
   DateTime? _dischargeDate;
@@ -1037,6 +1046,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   int? _editingDrainIndex;
   String? _selectedDrainDuration = '24 hours';
   DateTime _vitalDate = DateTime.now();
+  // The slot (day + shift) whose drains and examination are in the controllers.
+  late DateTime _loadedDate = DateTime(
+    _vitalDate.year,
+    _vitalDate.month,
+    _vitalDate.day,
+  );
+  late VitalShift _loadedShift = _vitalShift;
   VitalShift _vitalShift = DateTime.now().hour < 12
       ? VitalShift.morning
       : VitalShift.evening;
@@ -1057,10 +1073,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   final List<String> _selectedImaging = [];
   final Map<String, TextEditingController> _labResultControllers = {};
   final Map<String, TextEditingController> _imagingResultControllers = {};
-  final Map<String, Uint8List> _labImageBytes = {};
-  final Map<String, String> _labImageNames = {};
-  final Map<String, Uint8List> _imagingImageBytes = {};
-  final Map<String, String> _imagingImageNames = {};
+  final Map<String, List<_AttachmentDraft>> _labAttachments = {};
+  final Map<String, List<_AttachmentDraft>> _imagingAttachments = {};
   late String _selectedDiagnosis;
   _DrugCatalogEntry? _selectedDrugEntry;
   String? _selectedLabToAdd;
@@ -1073,8 +1087,6 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   String? _photoPath;
   bool _photoChanged = false;
   bool _isSaving = false;
-  final Map<String, String> _labImagePaths = {};
-  final Map<String, String> _imagingImagePaths = {};
   late final SurgeryPatientRepository _repository;
 
   @override
@@ -1115,8 +1127,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _selectedSymptoms = List.of(patient.symptoms);
     _selectedPastHistory = List.of(patient.pastHistory);
     _selectedOperationHistory = List.of(patient.operationHistory);
-    _drains.addAll(patient.drains);
-    _physicalExaminationController.text = patient.physicalExamination;
+    _dailyAssessments.addAll(patient.dailyAssessments);
+    _loadDailyAssessment(_vitalDate, _vitalShift);
     _restoreCustomOptions(_selectedSigns, _signOptions, _customSignOptions);
     _restoreCustomOptions(
       _selectedSymptoms,
@@ -1150,14 +1162,14 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     for (final lab in patient.labs) {
       _selectedLabs.add(lab.name);
       _labResultControllers[lab.name] = TextEditingController(text: lab.result);
-      _storeExistingAttachment(lab, _labImagePaths, _labImageNames);
+      _labAttachments[lab.name] = _existingAttachments(lab);
     }
     for (final study in patient.imaging) {
       _selectedImaging.add(study.name);
       _imagingResultControllers[study.name] = TextEditingController(
         text: study.result,
       );
-      _storeExistingAttachment(study, _imagingImagePaths, _imagingImageNames);
+      _imagingAttachments[study.name] = _existingAttachments(study);
     }
     _restoreCustomOptions(_selectedLabs, _labOptions, _customLabOptions);
     _restoreCustomOptions(
@@ -1247,16 +1259,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     }
   }
 
-  void _storeExistingAttachment(
-    PatientTest test,
-    Map<String, String> paths,
-    Map<String, String> names,
-  ) {
-    if (test.imagePath != null) {
-      paths[test.name] = test.imagePath!;
-      names[test.name] = test.imageName ?? test.imagePath!.split('/').last;
-    }
-  }
+  List<_AttachmentDraft> _existingAttachments(PatientTest test) => [
+    for (final image in test.images)
+      _AttachmentDraft(
+        name: image.name.isEmpty ? image.path.split('/').last : image.name,
+        path: image.path,
+      ),
+  ];
 
   Future<void> _loadExistingPhoto(String path) async {
     try {
@@ -1414,6 +1423,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       return;
     }
     if (!_validateBloodPressure()) return;
+    _storeDailyAssessment();
 
     // Keep values the user typed but did not add to the daily logs yet.
     if (VitalReading(
@@ -1439,25 +1449,28 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     Future<PatientTest> buildTest({
       required String testName,
       required Map<String, TextEditingController> resultControllers,
-      required Map<String, Uint8List> imageBytes,
-      required Map<String, String> imageNames,
-      required Map<String, String> imagePaths,
+      required Map<String, List<_AttachmentDraft>> attachments,
     }) async {
-      final bytes = imageBytes[testName];
-      if (bytes != null) {
-        final path = await _repository.uploadFile(
-          bytes,
-          imageNames[testName] ?? '$testName.jpg',
-          department: widget.department,
-        );
-        uploadedPaths.add(path);
-        imagePaths[testName] = path;
+      final images = <PatientAttachment>[];
+      for (final draft in attachments[testName] ?? const <_AttachmentDraft>[]) {
+        final bytes = draft.bytes;
+        if (draft.path == null && bytes != null) {
+          // Remembered on the draft so a retry after a failure won't re-upload.
+          draft.path = await _repository.uploadFile(
+            bytes,
+            draft.name,
+            department: widget.department,
+          );
+          uploadedPaths.add(draft.path!);
+        }
+        if (draft.path != null) {
+          images.add(PatientAttachment(path: draft.path!, name: draft.name));
+        }
       }
       return PatientTest(
         name: testName,
         result: resultControllers[testName]?.text.trim() ?? '',
-        imagePath: imagePaths[testName],
-        imageName: imageNames[testName],
+        images: images,
       );
     }
 
@@ -1477,9 +1490,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
           await buildTest(
             testName: lab,
             resultControllers: _labResultControllers,
-            imageBytes: _labImageBytes,
-            imageNames: _labImageNames,
-            imagePaths: _labImagePaths,
+            attachments: _labAttachments,
           ),
       ];
       final imaging = <PatientTest>[
@@ -1487,9 +1498,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
           await buildTest(
             testName: study,
             resultControllers: _imagingResultControllers,
-            imageBytes: _imagingImageBytes,
-            imageNames: _imagingImageNames,
-            imagePaths: _imagingImagePaths,
+            attachments: _imagingAttachments,
           ),
       ];
 
@@ -1514,8 +1523,11 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         pastHistory: _selectedPastHistory,
         operationHistory: _selectedOperationHistory,
         vitalReadings: List.of(_vitalReadings),
-        drains: List.of(_drains),
-        physicalExamination: _physicalExaminationController.text.trim(),
+        drains: widget.isNew ? const [] : widget.patient.drains,
+        physicalExamination: widget.isNew
+            ? ''
+            : widget.patient.physicalExamination,
+        dailyAssessments: _dailyAssessmentsForSave(),
         labs: labs,
         imaging: imaging,
         lastOperativeDetails: _lastOperativeDetailsController.text.trim(),
@@ -1711,6 +1723,96 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     return '${date.year}/$month/$day';
   }
 
+  Future<void> _jumpToSection(int index, GlobalKey key) async {
+    final target = key.currentContext;
+    if (target == null) return;
+    setState(() => _activeFormSection = index);
+    await Scrollable.ensureVisible(
+      target,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeInOutCubic,
+      alignment: 0.04,
+    );
+  }
+
+  Widget _sectionNavigation(Color accent) {
+    const sections = [
+      ('الأساسيات', Icons.person_outline_rounded),
+      ('الشكوى', Icons.sick_outlined),
+      ('متابعة اليوم', Icons.monitor_heart_outlined),
+      ('التاريخ', Icons.history_rounded),
+      ('الفحوصات', Icons.biotech_outlined),
+      ('العلاج', Icons.medication_outlined),
+      ('الأوامر', Icons.assignment_outlined),
+    ];
+    final keys = [
+      _basicSectionKey,
+      _complaintSectionKey,
+      _dailySectionKey,
+      _historySectionKey,
+      _testsSectionKey,
+      _treatmentSectionKey,
+      _ordersSectionKey,
+    ];
+
+    return Container(
+      height: 76,
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Color(0xFFE7EDF4))),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 0,
+            children: [
+              for (var index = 0; index < sections.length; index++)
+                _navigationChip(
+                  index: index,
+                  label: sections[index].$1,
+                  icon: sections[index].$2,
+                  accent: accent,
+                  sectionKey: keys[index],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navigationChip({
+    required int index,
+    required String label,
+    required IconData icon,
+    required Color accent,
+    required GlobalKey sectionKey,
+  }) {
+    final selected = _activeFormSection == index;
+    return ChoiceChip(
+      selected: selected,
+      showCheckmark: false,
+      avatar: Icon(icon, size: 17, color: selected ? Colors.white : accent),
+      label: Text(label),
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : const Color(0xFF42566D),
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+      ),
+      backgroundColor: const Color(0xFFF4F7FB),
+      selectedColor: accent,
+      side: BorderSide(color: selected ? accent : const Color(0xFFE2E8F0)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      onSelected: (_) => _jumpToSection(index, sectionKey),
+    );
+  }
+
   Future<void> _pickRecordDate({
     required DateTime? current,
     required ValueChanged<DateTime?> onChanged,
@@ -1756,17 +1858,92 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     return '$hour:$minute';
   }
 
-  Future<void> _pickVitalDate() async {
+  DateTime _dateOnly(DateTime date) =>
+      DateTime(date.year, date.month, date.day);
+
+  bool _isSameDay(DateTime first, DateTime second) =>
+      first.year == second.year &&
+      first.month == second.month &&
+      first.day == second.day;
+
+  void _loadDailyAssessment(DateTime date, VitalShift shift) {
+    DailyPatientAssessment? assessment;
+    for (final item in _dailyAssessments) {
+      if (_isSameDay(item.date, date) && item.shift == shift) {
+        assessment = item;
+        break;
+      }
+    }
+    _loadedDate = _dateOnly(date);
+    _loadedShift = shift;
+    _drains
+      ..clear()
+      ..addAll(assessment?.drains ?? const []);
+    _physicalExaminationController.text = assessment?.physicalExamination ?? '';
+  }
+
+  void _storeDailyAssessment() {
+    final index = _dailyAssessments.indexWhere(
+      (item) =>
+          _isSameDay(item.date, _loadedDate) && item.shift == _loadedShift,
+    );
+    final physicalExamination = _physicalExaminationController.text.trim();
+    if (index == -1 && _drains.isEmpty && physicalExamination.isEmpty) {
+      return;
+    }
+
+    final assessment = DailyPatientAssessment(
+      date: _loadedDate,
+      shift: _loadedShift,
+      drains: List.of(_drains),
+      physicalExamination: physicalExamination,
+    );
+    if (index == -1) {
+      _dailyAssessments.add(assessment);
+    } else {
+      _dailyAssessments[index] = assessment;
+    }
+  }
+
+  /// Oldest first, so earlier entries always precede later ones.
+  int _compareSlots(
+    DateTime a,
+    VitalShift shiftA,
+    DateTime b,
+    VitalShift shiftB,
+  ) {
+    final byDate = _dateOnly(a).compareTo(_dateOnly(b));
+    return byDate != 0 ? byDate : shiftA.index.compareTo(shiftB.index);
+  }
+
+  List<DailyPatientAssessment> _dailyAssessmentsForSave() {
+    return [
+      for (final item in _dailyAssessments)
+        if (item.drains.isNotEmpty || item.physicalExamination.isNotEmpty) item,
+    ]..sort((a, b) => _compareSlots(a.date, a.shift, b.date, b.shift));
+  }
+
+  /// Makes [date] and [shift] the slot that vitals, drains and the physical
+  /// examination are recorded for.
+  void _selectSlot(DateTime date, VitalShift shift) {
+    _storeDailyAssessment();
+    setState(() {
+      _vitalDate = _dateOnly(date);
+      _vitalShift = shift;
+      _loadDailyAssessment(_vitalDate, shift);
+      if (_editingDrainIndex != null) _clearDrainFields();
+    });
+  }
+
+  Future<void> _pickSlotDate() async {
     final picked = await showDatePicker(
       context: context,
       initialDate: _vitalDate,
-      firstDate: DateTime(2020),
+      firstDate: DateTime(1900),
       lastDate: DateTime.now().add(const Duration(days: 365)),
     );
     if (picked == null) return;
-    setState(() {
-      _vitalDate = picked;
-    });
+    _selectSlot(picked, _vitalShift);
   }
 
   void _clearVitalInputs() {
@@ -1826,27 +2003,17 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         (item) => item.date == reading.date && item.shift == reading.shift,
       );
       _vitalReadings.add(reading);
-      _vitalReadings.sort((a, b) {
-        final byDate = b.date.compareTo(a.date);
-        return byDate != 0 ? byDate : b.shift.index.compareTo(a.shift.index);
-      });
+      _vitalReadings.sort(
+        (a, b) => _compareSlots(a.date, a.shift, b.date, b.shift),
+      );
       _clearVitalInputs();
-
-      // Move to the next slot: morning -> evening -> next day's morning.
-      if (_vitalShift == VitalShift.morning) {
-        _vitalShift = VitalShift.evening;
-      } else {
-        _vitalShift = VitalShift.morning;
-        _vitalDate = reading.date.add(const Duration(days: 1));
-      }
     });
   }
 
   void _editVitalReading(VitalReading reading) {
+    _selectSlot(reading.date, reading.shift);
     setState(() {
       _vitalReadings.remove(reading);
-      _vitalDate = reading.date;
-      _vitalShift = reading.shift;
       final pressureParts = reading.bp.split('/');
       _systolicController.text = pressureParts.first.trim();
       _diastolicController.text = pressureParts.length > 1
@@ -1876,8 +2043,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     final now = DateTime.now();
 
     setState(() {
-      _doctorOrders.insert(
-        0,
+      _doctorOrders.add(
         DoctorOrder(
           text: text,
           createdAt: now,
@@ -1912,9 +2078,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
 
     setState(() {
       _selectedLabs.remove(labName);
-      _labImageBytes.remove(labName);
-      _labImageNames.remove(labName);
-      _labImagePaths.remove(labName);
+      _labAttachments.remove(labName);
     });
   }
 
@@ -1939,25 +2103,19 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
 
     setState(() {
       _selectedImaging.remove(imagingName);
-      _imagingImageBytes.remove(imagingName);
-      _imagingImageNames.remove(imagingName);
-      _imagingImagePaths.remove(imagingName);
+      _imagingAttachments.remove(imagingName);
     });
   }
 
-  Future<void> _pickAttachmentImage({
-    required String itemName,
-    required Map<String, Uint8List> imageBytesStore,
-    required Map<String, String> imageNameStore,
-  }) async {
-    final image = await _imagePicker.pickImage(source: ImageSource.gallery);
-    if (image == null) return;
+  Future<void> _pickAttachmentImages(List<_AttachmentDraft> drafts) async {
+    final images = await _imagePicker.pickMultiImage();
+    if (images.isEmpty) return;
 
-    final bytes = await image.readAsBytes();
-    setState(() {
-      imageBytesStore[itemName] = bytes;
-      imageNameStore[itemName] = image.name;
-    });
+    final added = [
+      for (final image in images)
+        _AttachmentDraft(name: image.name, bytes: await image.readAsBytes()),
+    ];
+    setState(() => drafts.addAll(added));
   }
 
   Iterable<_DrugCatalogEntry> _searchDrugOptions(TextEditingValue value) {
@@ -2018,6 +2176,396 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   bool _isLatinRune(int rune) {
     return (rune >= 0x0041 && rune <= 0x005A) ||
         (rune >= 0x0061 && rune <= 0x007A);
+  }
+
+  List<DailyPatientAssessment> _liveAssessments() {
+    final live = DailyPatientAssessment(
+      date: _loadedDate,
+      shift: _loadedShift,
+      drains: List.of(_drains),
+      physicalExamination: _physicalExaminationController.text.trim(),
+    );
+    return [
+      for (final item in _dailyAssessments)
+        if (!(_isSameDay(item.date, _loadedDate) && item.shift == _loadedShift))
+          item,
+      if (live.drains.isNotEmpty || live.physicalExamination.isNotEmpty) live,
+    ];
+  }
+
+  static const _morningTint = Color(0xFFFFF4CC);
+  static const _eveningTint = Color(0xFFE4E9FF);
+
+  IconData _shiftIcon(VitalShift shift) => shift == VitalShift.morning
+      ? Icons.wb_sunny_outlined
+      : Icons.nights_stay_outlined;
+
+  String _slotLabel(DateTime date, VitalShift shift) =>
+      '${formatPatientWeekday(date)} ${_formatDate(date)} · ${shift.label}';
+
+  /// Shows which day and shift the vitals, drains and examination belong to.
+  Widget _slotChip() {
+    final morning = _vitalShift == VitalShift.morning;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: morning ? _morningTint : _eveningTint,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            _shiftIcon(_vitalShift),
+            size: 14,
+            color: morning ? const Color(0xFFB7791F) : const Color(0xFF4A5BD0),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            _slotLabel(_vitalDate, _vitalShift),
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF16324F),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One selector for the day and shift; everything below it is recorded for
+  /// that slot.
+  Widget _followUpSlotBanner(ThemeData theme) {
+    final accent = SurgeryDepartment.accent(widget.department);
+    return Container(
+      key: _dailySectionKey,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            accent.withValues(alpha: 0.10),
+            accent.withValues(alpha: 0.03),
+          ],
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: accent.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.event_note_rounded, color: accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'المتابعة اليومية',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF16324F),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'اختر اليوم والفترة، وكل ما تسجله بالأسفل (العلامات الحيوية، '
+            'drains، الفحص السريري) يُحفظ لهذه الفترة.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: const Color(0xFF5B6B7B),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _pickSlotDate,
+                icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                label: Text(
+                  '${formatPatientWeekday(_vitalDate)} ${_formatDate(_vitalDate)}',
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SegmentedButton<VitalShift>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: VitalShift.morning,
+                      icon: Icon(Icons.wb_sunny_outlined, size: 18),
+                      label: Text('صباحًا'),
+                    ),
+                    ButtonSegment(
+                      value: VitalShift.evening,
+                      icon: Icon(Icons.nights_stay_outlined, size: 18),
+                      label: Text('مساءً'),
+                    ),
+                  ],
+                  selected: {_vitalShift},
+                  onSelectionChanged: (selection) =>
+                      _selectSlot(_vitalDate, selection.first),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Every recorded day and shift, oldest first, so earlier entries come
+  /// before newer ones. Tapping an entry loads it into the inputs above.
+  Widget _followUpLog() {
+    final readings = {
+      for (final reading in _vitalReadings)
+        (_dateOnly(reading.date), reading.shift): reading,
+    };
+    final assessments = {
+      for (final item in _liveAssessments())
+        (_dateOnly(item.date), item.shift): item,
+    };
+    final slots = {...readings.keys, ...assessments.keys}.toList()
+      ..sort((a, b) => _compareSlots(a.$1, a.$2, b.$1, b.$2));
+    if (slots.isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.history_toggle_off_rounded, size: 20),
+              const SizedBox(width: 6),
+              Text(
+                'سجل المتابعة (الأقدم أولًا)',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF16324F),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final slot in slots)
+            _followUpLogTile(
+              date: slot.$1,
+              shift: slot.$2,
+              reading: readings[slot],
+              assessment: assessments[slot],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _followUpLogTile({
+    required DateTime date,
+    required VitalShift shift,
+    required VitalReading? reading,
+    required DailyPatientAssessment? assessment,
+  }) {
+    final morning = shift == VitalShift.morning;
+    final current = _isSameDay(date, _vitalDate) && shift == _vitalShift;
+    final accent = SurgeryDepartment.accent(widget.department);
+    final values = <String>[
+      if (reading != null) ...[
+        if (reading.bp.isNotEmpty) 'BP ${reading.bp}',
+        if (reading.hr.isNotEmpty) 'HR ${reading.hr}',
+        if (reading.rr.isNotEmpty) 'RR ${reading.rr}',
+        if (reading.spo2.isNotEmpty) 'SpO2 ${reading.spo2}',
+        if (reading.temp.isNotEmpty) 'Temp ${reading.temp}',
+        if (reading.consciousLevel.isNotEmpty) reading.consciousLevel,
+      ],
+    ];
+    final drainCount = assessment?.drains.length ?? 0;
+    final hasExam = assessment?.physicalExamination.isNotEmpty ?? false;
+
+    Widget tag(IconData icon, String label) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD9E1EA)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: const Color(0xFF5B6B7B)),
+          const SizedBox(width: 4),
+          Text(label, style: const TextStyle(fontSize: 11)),
+        ],
+      ),
+    );
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: morning ? const Color(0xFFFFFBEA) : const Color(0xFFF1F4FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: current ? accent : const Color(0xFFD9E1EA),
+          width: current ? 1.6 : 1,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          _selectSlot(date, shift);
+          _jumpToSection(2, _dailySectionKey);
+        },
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          _shiftIcon(shift),
+                          size: 16,
+                          color: morning
+                              ? const Color(0xFFB7791F)
+                              : const Color(0xFF4A5BD0),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _slotLabel(date, shift),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF16324F),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (values.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text(values.join('   •   ')),
+                      ),
+                    ],
+                    if (drainCount > 0 || hasExam) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (drainCount > 0)
+                            tag(
+                              Icons.water_drop_outlined,
+                              '$drainCount drains',
+                            ),
+                          if (hasExam)
+                            tag(
+                              Icons.medical_information_outlined,
+                              'فحص سريري',
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (reading != null) ...[
+                IconButton(
+                  tooltip: 'تعديل القراءة',
+                  onPressed: () {
+                    _editVitalReading(reading);
+                    _jumpToSection(2, _dailySectionKey);
+                  },
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                IconButton(
+                  tooltip: 'حذف القراءة',
+                  onPressed: () =>
+                      setState(() => _vitalReadings.remove(reading)),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Adds any number of images to a lab or imaging study, shown as removable
+  /// thumbnails.
+  Widget _attachmentPicker(List<_AttachmentDraft> drafts, String noun) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () => _pickAttachmentImages(drafts),
+          icon: const Icon(Icons.add_photo_alternate_outlined),
+          label: Text(
+            drafts.isEmpty
+                ? 'إضافة صور $noun'
+                : 'إضافة المزيد من صور $noun (${drafts.length})',
+          ),
+        ),
+        if (drafts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final draft in drafts)
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF3FF),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFD9E1EA)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: draft.bytes != null
+                          ? Image.memory(draft.bytes!, fit: BoxFit.cover)
+                          : Tooltip(
+                              message: draft.name,
+                              child: const Icon(
+                                Icons.image_outlined,
+                                color: Color(0xFF5B6B7B),
+                              ),
+                            ),
+                    ),
+                    PositionedDirectional(
+                      top: -6,
+                      end: -6,
+                      child: InkWell(
+                        onTap: () => setState(() => drafts.remove(draft)),
+                        child: const CircleAvatar(
+                          radius: 10,
+                          backgroundColor: Color(0xFFB91C1C),
+                          child: Icon(
+                            Icons.close,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _buildDrugSearchField(ThemeData theme) {
@@ -2150,20 +2698,69 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         appBar: AppBar(
           title: Text(widget.isNew ? 'إضافة مريض' : widget.patient.name),
           actions: const [AccountButton()],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(76),
+            child: _sectionNavigation(
+              SurgeryDepartment.accent(widget.department),
+            ),
+          ),
         ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(6, 12, 6, 20),
+        bottomNavigationBar: SafeArea(
+          top: false,
           child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: const [
+              border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0x12000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 10),
+                  color: const Color(0xFF16324F).withValues(alpha: 0.08),
+                  blurRadius: 16,
+                  offset: const Offset(0, -4),
+                ),
+              ],
+            ),
+            child: FilledButton.icon(
+              onPressed: _isSaving ? null : _savePatient,
+              style: FilledButton.styleFrom(
+                backgroundColor: SurgeryDepartment.accent(widget.department),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_outlined),
+              label: Text(
+                _isSaving
+                    ? 'جارٍ الحفظ...'
+                    : (widget.isNew ? 'حفظ المريض' : 'حفظ التعديلات'),
+              ),
+            ),
+          ),
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 24),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: const Color(0xFFE6ECF3)),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF16324F).withValues(alpha: 0.05),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
@@ -2172,6 +2769,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
               children: [
                 Text(
                   'بيانات المريض',
+                  key: _basicSectionKey,
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                     color: const Color(0xFF16324F),
@@ -2441,8 +3039,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 18),
                 Container(
+                  key: _complaintSectionKey,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FBFF),
@@ -2529,46 +3127,14 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                   ),
                 ),
                 const SizedBox(height: 18),
+                _followUpSlotBanner(theme),
+                const SizedBox(height: 12),
                 Text(
                   'vital signs',
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                     color: const Color(0xFF16324F),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _pickVitalDate,
-                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                      label: Text(_formatDate(_vitalDate)),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SegmentedButton<VitalShift>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: VitalShift.morning,
-                            icon: Icon(Icons.wb_sunny_outlined, size: 18),
-                            label: Text('صباحًا'),
-                          ),
-                          ButtonSegment(
-                            value: VitalShift.evening,
-                            icon: Icon(Icons.nights_stay_outlined, size: 18),
-                            label: Text('مساءً'),
-                          ),
-                        ],
-                        selected: {_vitalShift},
-                        onSelectionChanged: (selection) {
-                          setState(() {
-                            _vitalShift = selection.first;
-                          });
-                        },
-                      ),
-                    ),
-                  ],
                 ),
                 const SizedBox(height: 10),
                 Directionality(
@@ -2689,20 +3255,6 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     'تسجيل قراءة ${_vitalShift.label} - ${_formatDate(_vitalDate)}',
                   ),
                 ),
-                if (_vitalReadings.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  for (final reading in _vitalReadings)
-                    _VitalReadingTile(
-                      reading: reading,
-                      dateLabel: _formatDate(reading.date),
-                      onEdit: () => _editVitalReading(reading),
-                      onDelete: () {
-                        setState(() {
-                          _vitalReadings.remove(reading);
-                        });
-                      },
-                    ),
-                ],
                 const SizedBox(height: 18),
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -2714,12 +3266,19 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'drains',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'drains',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF16324F),
+                              ),
+                            ),
+                          ),
+                          _slotChip(),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       _PatientDetailsField(
@@ -2840,12 +3399,19 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'Physical examination',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Physical examination',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF16324F),
+                              ),
+                            ),
+                          ),
+                          _slotChip(),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       _PatientDetailsField(
@@ -2853,12 +3419,15 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                         label: 'Examination details',
                         keyboardType: TextInputType.multiline,
                         maxLines: 5,
+                        onChanged: (_) => setState(() {}),
                       ),
                     ],
                   ),
                 ),
+                _followUpLog(),
                 const SizedBox(height: 18),
                 Container(
+                  key: _historySectionKey,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FBFF),
@@ -2946,6 +3515,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                 ),
                 const SizedBox(height: 18),
                 Container(
+                  key: _testsSectionKey,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FBFF),
@@ -3070,31 +3640,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                         fallbackDirection: TextDirection.ltr,
                                       ),
                                       const SizedBox(height: 8),
-                                      OutlinedButton.icon(
-                                        onPressed: () => _pickAttachmentImage(
-                                          itemName: labName,
-                                          imageBytesStore: _labImageBytes,
-                                          imageNameStore: _labImageNames,
+                                      _attachmentPicker(
+                                        _labAttachments.putIfAbsent(
+                                          labName,
+                                          () => [],
                                         ),
-                                        icon: const Icon(
-                                          Icons.upload_file_outlined,
-                                        ),
-                                        label: Text(
-                                          _labImageNames[labName] == null
-                                              ? 'تحميل صورة التحليل'
-                                              : 'تغيير صورة التحليل',
-                                        ),
+                                        'التحليل',
                                       ),
-                                      if (_labImageNames[labName] != null) ...[
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          _labImageNames[labName]!,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: const Color(0xFF5B6B7B),
-                                              ),
-                                        ),
-                                      ],
                                     ],
                                   ),
                                 ),
@@ -3260,33 +3812,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                         fallbackDirection: TextDirection.ltr,
                                       ),
                                       const SizedBox(height: 8),
-                                      OutlinedButton.icon(
-                                        onPressed: () => _pickAttachmentImage(
-                                          itemName: imagingName,
-                                          imageBytesStore: _imagingImageBytes,
-                                          imageNameStore: _imagingImageNames,
+                                      _attachmentPicker(
+                                        _imagingAttachments.putIfAbsent(
+                                          imagingName,
+                                          () => [],
                                         ),
-                                        icon: const Icon(
-                                          Icons.upload_file_outlined,
-                                        ),
-                                        label: Text(
-                                          _imagingImageNames[imagingName] ==
-                                                  null
-                                              ? 'تحميل صورة الأشعة'
-                                              : 'تغيير صورة الأشعة',
-                                        ),
+                                        'الأشعة',
                                       ),
-                                      if (_imagingImageNames[imagingName] !=
-                                          null) ...[
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          _imagingImageNames[imagingName]!,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: const Color(0xFF5B6B7B),
-                                              ),
-                                        ),
-                                      ],
                                     ],
                                   ),
                                 ),
@@ -3354,6 +3886,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                 ),
                 const SizedBox(height: 18),
                 Container(
+                  key: _treatmentSectionKey,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FBFF),
@@ -3417,6 +3950,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                 ),
                 const SizedBox(height: 18),
                 Container(
+                  key: _ordersSectionKey,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FBFF),
@@ -3557,34 +4091,6 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: _isSaving ? null : _savePatient,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: SurgeryDepartment.accent(
-                      widget.department,
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                  ),
-                  icon: _isSaving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.save_outlined),
-                  label: Text(
-                    _isSaving
-                        ? 'جارٍ الحفظ...'
-                        : (widget.isNew ? 'حفظ المريض' : 'حفظ التعديلات'),
-                  ),
-                ),
               ],
             ),
           ),
@@ -3592,6 +4098,15 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       ),
     );
   }
+}
+
+/// An image picked for a lab or imaging study; [path] is set once uploaded.
+class _AttachmentDraft {
+  _AttachmentDraft({required this.name, this.bytes, this.path});
+
+  final String name;
+  final Uint8List? bytes;
+  String? path;
 }
 
 class _PatientDetailsField extends StatelessWidget {
@@ -3953,77 +4468,6 @@ class _PatientMultiSelectField extends StatelessWidget {
                   color: const Color(0xFF6B7B8C),
                 ),
               ),
-      ),
-    );
-  }
-}
-
-class _VitalReadingTile extends StatelessWidget {
-  final VitalReading reading;
-  final String dateLabel;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-
-  const _VitalReadingTile({
-    required this.reading,
-    required this.dateLabel,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final values = <String>[
-      if (reading.bp.isNotEmpty) 'BP ${reading.bp}',
-      if (reading.hr.isNotEmpty) 'HR ${reading.hr}',
-      if (reading.rr.isNotEmpty) 'RR ${reading.rr}',
-      if (reading.spo2.isNotEmpty) 'SpO2 ${reading.spo2}',
-      if (reading.temp.isNotEmpty) 'Temp ${reading.temp}',
-      reading.consciousLevel,
-    ];
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-      decoration: BoxDecoration(
-        color: reading.shift == VitalShift.morning
-            ? const Color(0xFFFFFBEA)
-            : const Color(0xFFF1F4FF),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFD9E1EA)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$dateLabel - ${reading.shift.label}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF16324F),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(values.join('   •   ')),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: 'تعديل',
-            onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined),
-          ),
-          IconButton(
-            tooltip: 'حذف',
-            onPressed: onDelete,
-            icon: const Icon(Icons.delete_outline),
-          ),
-        ],
       ),
     );
   }
