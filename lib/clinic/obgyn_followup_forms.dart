@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'obgyn_patient_form_page.dart';
 import 'obgyn_records.dart';
+import 'package:hospmaster/surgery/custom_field_options.dart';
 
 const obgynVisitTypes = ['Antenatal', 'Gynecology', 'Postnatal', 'Fertility'];
 const obgynPresentations = [
@@ -192,10 +193,12 @@ class _VisitSheetState extends State<_VisitSheet> {
   static const _color = Color(0xFF7C4DFF);
 
   final _complaint = TextEditingController();
-  final _bp = TextEditingController();
+  final _systolic = TextEditingController();
+  final _diastolic = TextEditingController();
+  final _diastolicFocus = FocusNode();
+  final _pulse = TextEditingController();
   final _weight = TextEditingController();
-  final _fundal = TextEditingController();
-  final _fhr = TextEditingController();
+  final _hemoglobin = TextEditingController();
   final _notes = TextEditingController();
   DateTime _date = DateTime.now();
   DateTime? _next;
@@ -204,24 +207,207 @@ class _VisitSheetState extends State<_VisitSheet> {
       : obgynVisitTypes.contains(widget.patient.visitType)
       ? widget.patient.visitType
       : 'Gynecology';
-  String? _presentation;
   String? _edema;
   String? _protein;
+  bool _manualComplaint = false;
+  String? _selectedComplaint;
+
+  static const _manualValue = '__manual_complaint__';
+  static const _addValue = '__add_complaint__';
+
+  int get _typeIndex => obgynVisitTypes.indexOf(_type);
+
+  List<String> get _customComplaints => CustomFieldOptions.instance.of(
+    ObgynPatientFormPage.optionService,
+    ObgynPatientFormPage.complaintOptionFields[_typeIndex],
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    CustomFieldOptions.instance.load(ObgynPatientFormPage.optionService).then((
+      _,
+    ) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
     for (final controller in [
       _complaint,
-      _bp,
+      _systolic,
+      _diastolic,
+      _pulse,
       _weight,
-      _fundal,
-      _fhr,
+      _hemoglobin,
       _notes,
     ]) {
       controller.dispose();
     }
+    _diastolicFocus.dispose();
     super.dispose();
   }
+
+  String get _complaintValue {
+    if (_manualComplaint) return _complaint.text.trim();
+    for (final complaint
+        in ObgynPatientFormPage.complaintsByVisit[_typeIndex]) {
+      if (complaint.$1 == _selectedComplaint) return complaint.$2;
+    }
+    if (_selectedComplaint case final selected?
+        when selected.startsWith('custom:')) {
+      final index = int.tryParse(selected.substring('custom:'.length));
+      final options = _customComplaints;
+      if (index != null && index >= 0 && index < options.length) {
+        return options[index];
+      }
+    }
+    return '';
+  }
+
+  String get _bpValue {
+    final systolic = _systolic.text.trim();
+    final diastolic = _diastolic.text.trim();
+    return diastolic.isEmpty ? systolic : '$systolic/$diastolic';
+  }
+
+  Future<void> _addComplaint() async {
+    final text = (await ObgynPatientFormPage.promptNewComplaint(
+      context,
+    ))?.trim();
+    if (!mounted || text == null || text.isEmpty) return;
+    for (final complaint
+        in ObgynPatientFormPage.complaintsByVisit[_typeIndex]) {
+      if (complaint.$2.toLowerCase() == text.toLowerCase()) {
+        setState(() {
+          _manualComplaint = false;
+          _selectedComplaint = complaint.$1;
+        });
+        return;
+      }
+    }
+    final field = ObgynPatientFormPage.complaintOptionFields[_typeIndex];
+    await CustomFieldOptions.instance.add(
+      ObgynPatientFormPage.optionService,
+      field,
+      text,
+    );
+    if (!mounted) return;
+    final index = CustomFieldOptions.instance
+        .of(ObgynPatientFormPage.optionService, field)
+        .indexWhere((option) => option.toLowerCase() == text.toLowerCase());
+    if (index < 0) return;
+    setState(() {
+      _manualComplaint = false;
+      _selectedComplaint = 'custom:$index';
+    });
+  }
+
+  Widget _complaintPicker() {
+    final custom = _customComplaints;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey(
+            'complaint-$_type-${_selectedComplaint ?? (_manualComplaint ? 'manual' : 'none')}-${custom.length}',
+          ),
+          initialValue: _manualComplaint ? _manualValue : _selectedComplaint,
+          isExpanded: true,
+          decoration: _decoration('الشكوى · Complaint'),
+          items: [
+            for (final complaint
+                in ObgynPatientFormPage.complaintsByVisit[_typeIndex])
+              DropdownMenuItem(
+                value: complaint.$1,
+                child: Text(complaint.$2, overflow: TextOverflow.ellipsis),
+              ),
+            for (var index = 0; index < custom.length; index++)
+              DropdownMenuItem(
+                value: 'custom:$index',
+                child: Text(custom[index], overflow: TextOverflow.ellipsis),
+              ),
+            const DropdownMenuItem(
+              value: _manualValue,
+              child: Text('كتابة شكوى يدويًا'),
+            ),
+            const DropdownMenuItem(
+              value: _addValue,
+              child: Row(
+                children: [
+                  Icon(Icons.add_circle_outline_rounded),
+                  SizedBox(width: 8),
+                  Text('إضافة شكوى جديدة'),
+                ],
+              ),
+            ),
+          ],
+          onChanged: (value) {
+            if (value == _addValue) {
+              _addComplaint();
+              return;
+            }
+            setState(() {
+              _manualComplaint = value == _manualValue;
+              _selectedComplaint = _manualComplaint ? null : value;
+              if (!_manualComplaint) _complaint.clear();
+            });
+          },
+        ),
+        if (_manualComplaint) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: _complaint,
+            maxLines: 2,
+            decoration: _decoration('اكتب الشكوى'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _bpField() => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _systolic,
+            keyboardType: TextInputType.number,
+            maxLength: 3,
+            decoration: _decoration(
+              'الضغط · BP (انقباضي)',
+            ).copyWith(counterText: ''),
+            onChanged: (value) {
+              if (value.length >= 3) _diastolicFocus.requestFocus();
+            },
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(10, 4, 10, 0),
+          child: Text(
+            '/',
+            style: TextStyle(
+              color: _color,
+              fontSize: 28,
+              fontWeight: FontWeight.w300,
+            ),
+          ),
+        ),
+        Expanded(
+          child: TextField(
+            controller: _diastolic,
+            focusNode: _diastolicFocus,
+            keyboardType: TextInputType.number,
+            maxLength: 3,
+            decoration: _decoration('انبساطي').copyWith(counterText: ''),
+          ),
+        ),
+      ],
+    ),
+  );
 
   void _save() {
     final antenatal = _type == 'Antenatal';
@@ -231,15 +417,14 @@ class _VisitSheetState extends State<_VisitSheet> {
         patientId: widget.patient.id!,
         visitDate: _date,
         visitType: _type,
-        complaint: _complaint.text.trim(),
-        bp: _bp.text.trim(),
+        complaint: _complaintValue,
+        bp: _bpValue,
+        pulse: int.tryParse(_pulse.text.trim()),
         weight: _parseNumber(_weight.text),
+        hemoglobin: _parseNumber(_hemoglobin.text),
         gestationalDays: antenatal
             ? gestationalDaysAt(widget.patient, _date)
             : null,
-        fundalHeight: antenatal ? _parseNumber(_fundal.text) : null,
-        fetalHeartRate: antenatal ? int.tryParse(_fhr.text.trim()) : null,
-        presentation: antenatal ? _presentation ?? '' : '',
         edema: antenatal ? _edema ?? '' : '',
         urineProtein: antenatal ? _protein ?? '' : '',
         nextVisit: _next,
@@ -267,35 +452,27 @@ class _VisitSheetState extends State<_VisitSheet> {
           'نوع الزيارة · Type',
           _type,
           obgynVisitTypes,
-          (value) => setState(() => _type = value ?? _type),
+          (value) => setState(() {
+            if (value == null || value == _type) return;
+            _type = value;
+            _selectedComplaint = null;
+            _manualComplaint = false;
+            _complaint.clear();
+          }),
         ),
-        TextField(
-          controller: _complaint,
-          decoration: _decoration('الشكوى · Complaint'),
-        ),
+        _complaintPicker(),
+        _bpField(),
         _pair(
           TextField(
-            controller: _bp,
-            decoration: _decoration('الضغط · BP', suffix: 'mmHg'),
+            controller: _pulse,
+            keyboardType: TextInputType.number,
+            decoration: _decoration('النبض · Pulse', suffix: 'bpm'),
           ),
           _numberField(_weight, 'الوزن · Weight', suffix: 'kg'),
         ),
+        _numberField(_hemoglobin, 'الهيموجلوبين · Hb', suffix: 'g/dL'),
         if (antenatal) ...[
           _gaChip(gestationalDaysAt(widget.patient, _date), _color),
-          _pair(
-            _numberField(_fundal, 'ارتفاع الرحم · Fundal ht', suffix: 'cm'),
-            TextField(
-              controller: _fhr,
-              keyboardType: TextInputType.number,
-              decoration: _decoration('نبض الجنين · FHR', suffix: 'bpm'),
-            ),
-          ),
-          _dropdown(
-            'وضع الجنين · Presentation',
-            _presentation,
-            obgynPresentations,
-            (value) => setState(() => _presentation = value),
-          ),
           _pair(
             _dropdown(
               'وذمة · Edema',
@@ -347,6 +524,7 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
   final _fl = TextEditingController();
   final _efw = TextEditingController();
   final _afi = TextEditingController();
+  final _fundal = TextEditingController();
   final _fhr = TextEditingController();
   final _placenta = TextEditingController();
   final _findings = TextEditingController();
@@ -363,6 +541,7 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
       _fl,
       _efw,
       _afi,
+      _fundal,
       _fhr,
       _placenta,
       _findings,
@@ -395,6 +574,7 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
         fl: _parseNumber(_fl.text),
         efw: _parseNumber(_efw.text),
         afi: _parseNumber(_afi.text),
+        fundalHeight: _parseNumber(_fundal.text),
         fetalHeartRate: int.tryParse(_fhr.text.trim()),
         placenta: _placenta.text.trim(),
         presentation: _presentation ?? '',
@@ -432,17 +612,18 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
           _numberField(_afi, 'السائل · AFI', suffix: 'cm'),
         ),
         _pair(
+          _numberField(_fundal, 'ارتفاع الرحم · Fundal ht', suffix: 'cm'),
           TextField(
             controller: _fhr,
             keyboardType: TextInputType.number,
             decoration: _decoration('نبض الجنين · FHR', suffix: 'bpm'),
           ),
-          _dropdown(
-            'وضع الجنين',
-            _presentation,
-            obgynPresentations,
-            (value) => setState(() => _presentation = value),
-          ),
+        ),
+        _dropdown(
+          'وضع الجنين · Presentation',
+          _presentation,
+          obgynPresentations,
+          (value) => setState(() => _presentation = value),
         ),
         TextField(
           controller: _placenta,

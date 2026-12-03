@@ -264,8 +264,6 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
                       const SizedBox(height: 12),
                       _documentActions(),
                       const SizedBox(height: 12),
-                      _vitals(),
-                      const SizedBox(height: 12),
                       _obstetric(gestationalAge, expectedDelivery),
                       const SizedBox(height: 12),
                       _visit(),
@@ -507,22 +505,6 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _vitals() {
-    final items = <(String, String, IconData, Color)>[
-      ('الضغط · BP', patient.bp, Icons.favorite_rounded, _red),
-      ('الوزن · Wt', patient.weight, Icons.monitor_weight_rounded, _blue),
-      ('الهيموجلوبين · Hb', patient.hemoglobin, Icons.bloodtype_rounded, _rose),
-    ].where((item) => item.$2.trim().isNotEmpty).toList(growable: false);
-    return _section(
-      'العلامات الحيوية · Vitals',
-      Icons.monitor_heart_rounded,
-      _red,
-      items.isEmpty
-          ? const _Empty('لا توجد بيانات مسجلة')
-          : _tileGrid(items, minColumns: items.length.clamp(1, 3)),
     );
   }
 

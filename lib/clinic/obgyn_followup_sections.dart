@@ -428,11 +428,23 @@ class _ObgynFollowUpSectionsState extends State<ObgynFollowUpSections> {
                       ),
                     if (visit.bp.isNotEmpty)
                       _chip(Icons.favorite_rounded, visit.bp, _red),
+                    if (visit.pulse != null)
+                      _chip(
+                        Icons.monitor_heart_rounded,
+                        'نبض ${visit.pulse}',
+                        _red,
+                      ),
                     if (visit.weight != null)
                       _chip(
                         Icons.monitor_weight_rounded,
                         '${_trim(visit.weight!)} kg',
                         _blue,
+                      ),
+                    if (visit.hemoglobin != null)
+                      _chip(
+                        Icons.bloodtype_rounded,
+                        'Hb ${_trim(visit.hemoglobin!)}',
+                        _rose,
                       ),
                     if (visit.nextVisit != null)
                       _chip(
@@ -473,6 +485,9 @@ class _ObgynFollowUpSectionsState extends State<ObgynFollowUpSections> {
       for (final v in rows)
         if (v.fundalHeight != null && v.gestationalDays != null)
           Offset(v.gestationalDays! / 7, v.fundalHeight!),
+      for (final s in _scans)
+        if (s.fundalHeight != null && s.gestationalDays != null)
+          Offset(s.gestationalDays! / 7, s.fundalHeight!),
     ];
     String cell(String value) => value.isEmpty ? '—' : value;
     const headStyle = TextStyle(
@@ -508,10 +523,9 @@ class _ObgynFollowUpSectionsState extends State<ObgynFollowUpSections> {
                       DataColumn(label: Text('الأسبوع')),
                       DataColumn(label: Text('التاريخ')),
                       DataColumn(label: Text('الضغط')),
+                      DataColumn(label: Text('النبض')),
                       DataColumn(label: Text('الوزن')),
-                      DataColumn(label: Text('ارتفاع الرحم')),
-                      DataColumn(label: Text('FHR')),
-                      DataColumn(label: Text('الوضع')),
+                      DataColumn(label: Text('Hb')),
                       DataColumn(label: Text('وذمة')),
                       DataColumn(label: Text('بروتين')),
                     ],
@@ -528,18 +542,17 @@ class _ObgynFollowUpSectionsState extends State<ObgynFollowUpSections> {
                             ),
                             DataCell(Text(formatObgynDate(v.visitDate))),
                             DataCell(Text(cell(v.bp))),
+                            DataCell(Text(v.pulse?.toString() ?? '—')),
                             DataCell(
                               Text(v.weight == null ? '—' : _trim(v.weight!)),
                             ),
                             DataCell(
                               Text(
-                                v.fundalHeight == null
+                                v.hemoglobin == null
                                     ? '—'
-                                    : _trim(v.fundalHeight!),
+                                    : _trim(v.hemoglobin!),
                               ),
                             ),
-                            DataCell(Text(v.fetalHeartRate?.toString() ?? '—')),
-                            DataCell(Text(cell(v.presentation))),
                             DataCell(Text(cell(v.edema))),
                             DataCell(Text(cell(v.urineProtein))),
                           ],
@@ -608,6 +621,7 @@ class _ObgynFollowUpSectionsState extends State<ObgynFollowUpSections> {
       ('FL', scan.fl, 'mm'),
       ('EFW', scan.efw, 'g'),
       ('AFI', scan.afi, 'cm'),
+      ('Fundal', scan.fundalHeight, 'cm'),
     ];
     final ga = scan.gestationalDays;
     return Container(

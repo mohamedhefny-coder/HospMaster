@@ -320,8 +320,8 @@ Future<Uint8List> buildObgynReportPdf({
               'الأسبوع',
               'الضغط',
               'الوزن',
-              'ارتفاع الرحم',
-              'FHR',
+              'Hb',
+              'النبض',
               'ملاحظات',
             ],
             [
@@ -334,8 +334,8 @@ Future<Uint8List> buildObgynReportPdf({
                       : formatGestationalDays(visit.gestationalDays!),
                   _text(visit.bp),
                   _number(visit.weight),
-                  _number(visit.fundalHeight),
-                  visit.fetalHeartRate?.toString() ?? '—',
+                  _number(visit.hemoglobin),
+                  visit.pulse?.toString() ?? '—',
                   _text(
                     [
                       visit.complaint,
@@ -360,6 +360,8 @@ Future<Uint8List> buildObgynReportPdf({
               'FL',
               'EFW',
               'AFI',
+              'ارتفاع الرحم',
+              'FHR',
               'النتائج',
             ],
             [
@@ -375,6 +377,8 @@ Future<Uint8List> buildObgynReportPdf({
                   _number(scan.fl),
                   _number(scan.efw),
                   _number(scan.afi),
+                  _number(scan.fundalHeight),
+                  scan.fetalHeartRate?.toString() ?? '—',
                   _text(scan.findings),
                 ],
             ],

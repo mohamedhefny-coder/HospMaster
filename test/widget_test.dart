@@ -1052,9 +1052,10 @@ void main() {
     await tester.tap(find.text('زيارة'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'الضغط · BP'),
-      '120/80',
+      find.widgetWithText(TextField, 'الضغط · BP (انقباضي)'),
+      '120',
     );
+    await tester.enterText(find.widgetWithText(TextField, 'انبساطي'), '80');
     await tester.tap(find.text('حفظ · Save'));
     await tester.pumpAndSettle();
 

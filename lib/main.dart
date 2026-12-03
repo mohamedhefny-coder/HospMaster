@@ -453,22 +453,30 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     final greetingText = _doctorName == null
         ? tr('أهلاً دكتور', 'Welcome, Doctor')
         : tr('أهلاً د. $_doctorName', 'Welcome, Dr. $_doctorName');
+    final compact =
+        !widget.isGuest &&
+        _tab == AppTab.clinicManager &&
+        _openClinic == ClinicKind.obgyn;
     final greeting = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           greetingText,
-          style: const TextStyle(
-            color: Color(0xFF172B4D),
-            fontSize: 21,
+          maxLines: compact ? 1 : null,
+          overflow: compact ? TextOverflow.ellipsis : null,
+          style: TextStyle(
+            color: const Color(0xFF172B4D),
+            fontSize: compact ? 17 : 21,
             fontWeight: FontWeight.bold,
           ),
         ),
-        const SizedBox(height: 5),
-        Text(
-          tr('إليك ملخص العمل اليوم', "Here's your work summary today"),
-          style: const TextStyle(color: Color(0xFF6B7C93), fontSize: 12),
-        ),
+        if (!compact) ...[
+          const SizedBox(height: 5),
+          Text(
+            tr('إليك ملخص العمل اليوم', "Here's your work summary today"),
+            style: const TextStyle(color: Color(0xFF6B7C93), fontSize: 12),
+          ),
+        ],
       ],
     );
     final horizontal = wide ? 34.0 : 14.0;
@@ -482,6 +490,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       ),
       child: widget.isGuest
           ? Row(children: [back, const Spacer(), controls])
+          : compact
+          ? Row(children: [back, Expanded(child: greeting), controls])
           : wide
           ? Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1781,7 +1791,6 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       (ObgynPatientTab.fertility, 'Fertility'),
     ];
     const dateFilters = <(ObgynDateFilter, String)>[
-      (ObgynDateFilter.today, 'Today'),
       (ObgynDateFilter.week, 'This week'),
       (ObgynDateFilter.month, 'This month'),
       (ObgynDateFilter.custom, 'Custom range'),
@@ -2015,7 +2024,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   label: Text(label),
                   selected: _obgynDateFilter == filter,
                   onSelected: (selected) {
-                    if (selected) _selectObgynDateFilter(filter);
+                    if (selected) {
+                      _selectObgynDateFilter(filter);
+                    } else {
+                      setState(() => _obgynDateFilter = ObgynDateFilter.today);
+                    }
                   },
                   selectedColor: const Color(0xFFEAF5FC),
                   labelStyle: TextStyle(

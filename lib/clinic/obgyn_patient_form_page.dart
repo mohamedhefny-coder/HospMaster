@@ -239,6 +239,19 @@ class ObgynPatientFormPage extends StatefulWidget {
 
   final bool isArabic;
 
+  /// Complaint presets per visit type, shared with the follow-up visit sheet.
+  static const complaintsByVisit =
+      _ObgynPatientFormPageState._complaintsByVisit;
+  static const complaintOptionFields =
+      _ObgynPatientFormPageState._complaintOptionFields;
+  static const optionService = _ObgynPatientFormPageState._optionService;
+
+  static Future<String?> promptNewComplaint(BuildContext context) =>
+      showDialog<String>(
+        context: context,
+        builder: (_) => const _AddObgynComplaintDialog(isArabic: true),
+      );
+
   @override
   State<ObgynPatientFormPage> createState() => _ObgynPatientFormPageState();
 }
@@ -507,6 +520,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
         complaint: _complaintValue,
         bp: _bp,
         weight: _number(_weight),
+        hemoglobin: _number(_hemoglobin),
         gestationalDays: gestationalDays,
         fundalHeight: _pregnant ? _number(_fundal) : null,
         fetalHeartRate: _pregnant ? int.tryParse(_fhr.text.trim()) : null,

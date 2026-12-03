@@ -59,7 +59,9 @@ class ObgynVisit {
     this.id,
     this.complaint = '',
     this.bp = '',
+    this.pulse,
     this.weight,
+    this.hemoglobin,
     this.gestationalDays,
     this.fundalHeight,
     this.fetalHeartRate,
@@ -77,7 +79,9 @@ class ObgynVisit {
   final String visitType;
   final String complaint;
   final String bp;
+  final int? pulse;
   final double? weight;
+  final double? hemoglobin;
   final int? gestationalDays;
   final double? fundalHeight;
   final int? fetalHeartRate;
@@ -95,7 +99,9 @@ class ObgynVisit {
     id: id,
     complaint: complaint,
     bp: bp,
+    pulse: pulse,
     weight: weight,
+    hemoglobin: hemoglobin,
     gestationalDays: gestationalDays,
     fundalHeight: fundalHeight,
     fetalHeartRate: fetalHeartRate,
@@ -122,7 +128,9 @@ class ObgynVisit {
     visitType: json['visit_type'] as String? ?? '',
     complaint: json['complaint'] as String? ?? '',
     bp: json['bp'] as String? ?? '',
+    pulse: _toInt(json['pulse']),
     weight: _toDouble(json['weight']),
+    hemoglobin: _toDouble(json['hemoglobin']),
     gestationalDays: _toInt(json['gestational_days']),
     fundalHeight: _toDouble(json['fundal_height']),
     fetalHeartRate: _toInt(json['fetal_heart_rate']),
@@ -140,7 +148,9 @@ class ObgynVisit {
     'visit_type': visitType,
     'complaint': complaint,
     'bp': bp,
+    'pulse': pulse,
     'weight': weight,
+    'hemoglobin': hemoglobin,
     'gestational_days': gestationalDays,
     'fundal_height': fundalHeight,
     'fetal_heart_rate': fetalHeartRate,
@@ -165,6 +175,7 @@ class ObgynUltrasound {
     this.fl,
     this.efw,
     this.afi,
+    this.fundalHeight,
     this.fetalHeartRate,
     this.placenta = '',
     this.presentation = '',
@@ -189,6 +200,7 @@ class ObgynUltrasound {
 
   /// Amniotic fluid index in centimetres.
   final double? afi;
+  final double? fundalHeight;
   final int? fetalHeartRate;
   final String placenta;
   final String presentation;
@@ -208,6 +220,7 @@ class ObgynUltrasound {
         fl: _toDouble(json['fl']),
         efw: _toDouble(json['efw']),
         afi: _toDouble(json['afi']),
+        fundalHeight: _toDouble(json['fundal_height']),
         fetalHeartRate: _toInt(json['fetal_heart_rate']),
         placenta: json['placenta'] as String? ?? '',
         presentation: json['presentation'] as String? ?? '',
@@ -226,6 +239,7 @@ class ObgynUltrasound {
     'fl': fl,
     'efw': efw,
     'afi': afi,
+    'fundal_height': fundalHeight,
     'fetal_heart_rate': fetalHeartRate,
     'placenta': placenta,
     'presentation': presentation,
@@ -244,6 +258,7 @@ class ObgynUltrasound {
     fl: fl,
     efw: efw,
     afi: afi,
+    fundalHeight: fundalHeight,
     fetalHeartRate: fetalHeartRate,
     placenta: placenta,
     presentation: presentation,
@@ -263,6 +278,7 @@ class ObgynUltrasound {
     fl: fl,
     efw: efw,
     afi: afi,
+    fundalHeight: fundalHeight,
     fetalHeartRate: fetalHeartRate,
     placenta: placenta,
     presentation: presentation,
