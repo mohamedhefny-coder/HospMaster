@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/auth/admin_panel_gate.dart';
 import 'package:hospmaster/auth/subscriber_gate.dart';
+import 'package:hospmaster/shared/install_app_buttons.dart';
 import 'package:hospmaster/surgery/supabase_config.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -144,6 +145,11 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: InstallAppButtons(isArabic: isArabic),
+                    ),
+                    const SizedBox(height: 8),
                     _SecretTapLogo(
                       onUnlocked: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(

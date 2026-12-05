@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 
 import 'department_schedule.dart';
 import 'patient_repository.dart';
@@ -388,7 +388,8 @@ class _DepartmentMonthSchedulePageState
       _images.putIfAbsent(path, () => widget.repository.downloadFile(path));
 
   Future<void> _upload(ScheduleSection section) async {
-    final picked = await ImagePicker().pickMultiImage(
+    final picked = await pickPhotos(
+      context,
       imageQuality: 85,
       maxWidth: 2400,
       maxHeight: 2400,

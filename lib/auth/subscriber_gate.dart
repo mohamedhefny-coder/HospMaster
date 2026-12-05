@@ -24,6 +24,13 @@ String accessErrorMessage(Object error, bool isArabic) {
     }
   }
   final text = error.toString();
+  if (text.contains('admin_grant_service') ||
+      text.contains('p_display_name') ||
+      text.contains('display_name')) {
+    return isArabic
+        ? 'ميزة أسماء مساحات الخدمة غير مفعلة. شغّل supabase/migrations/20261205_named_service_workspaces.sql في Supabase ثم أعد المحاولة.'
+        : 'Named service workspaces are not enabled. Run supabase/migrations/20261205_named_service_workspaces.sql in Supabase and try again.';
+  }
   if (text.contains('service_workspaces') ||
       text.contains('admin_resolve_service_access') ||
       text.contains('current_workspace_id')) {

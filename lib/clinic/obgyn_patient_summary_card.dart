@@ -122,6 +122,11 @@ class ObgynPatientSummaryCard extends StatelessWidget {
                     _meta(Icons.cake_rounded, '${patient.age} yrs'),
                   if (patient.bloodGroup.trim().isNotEmpty)
                     _meta(Icons.bloodtype_rounded, patient.bloodGroup),
+                  if (patient.fatherBloodGroup.trim().isNotEmpty)
+                    _meta(
+                      Icons.bloodtype_rounded,
+                      'الأب: ${patient.fatherBloodGroup}',
+                    ),
                   _meta(
                     Icons.calendar_month_rounded,
                     _formatDate(patient.createdAt),
@@ -176,11 +181,27 @@ class ObgynPatientSummaryCard extends StatelessWidget {
       runSpacing: 6,
       children: [
         _tag(status.$1, null),
+        if (patient.fatherBloodGroup.trim().isNotEmpty) _rhPredictionTag(),
         if (age != null) _tag('${age.$1}w ${age.$2}d', Icons.timelapse_rounded),
         if (edd != null)
           _tag('EDD ${_formatDate(edd)}', Icons.event_available_rounded),
       ],
     );
+  }
+
+  Widget _rhPredictionTag() {
+    final mayNeedInjection = patient.mayNeedRhInjection;
+    final label = switch (mayNeedInjection) {
+      true => 'قد تحتاج Anti-D · يلزم تقييم الطبيب',
+      false => 'لا يُتوقع Anti-D حسب الفصائل',
+      null => 'حدد فصيلة الأم لتوقع Anti-D',
+    };
+    final icon = switch (mayNeedInjection) {
+      true => Icons.warning_amber_rounded,
+      false => Icons.check_circle_outline_rounded,
+      null => Icons.info_outline_rounded,
+    };
+    return _tag(label, icon);
   }
 
   Widget _tag(String label, IconData? icon) => Container(

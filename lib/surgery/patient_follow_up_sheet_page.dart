@@ -2,15 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/auth/service_access.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 
 import 'custom_field_options.dart';
 import 'department_schedules_page.dart';
 import 'patient_record.dart';
 import 'patient_profile_page.dart';
 import 'patient_repository.dart';
+import 'medical_field_suggestions.dart';
 
 export 'patient_record.dart';
+
+const List<BoxShadow> _patientFormCardShadow = [
+  BoxShadow(color: Color(0x1016324F), blurRadius: 12, offset: Offset(0, 4)),
+];
 
 class PatientFollowUpSheetPage extends StatefulWidget {
   final SurgeryPatientRepository? repository;
@@ -724,6 +729,59 @@ class PatientDetailsPage extends StatefulWidget {
 class _PatientDetailsPageState extends State<PatientDetailsPage> {
   String get _serviceKey =>
       HospService.serviceKeyForDepartment(widget.department);
+  String get _medicalSuggestionScope =>
+      '$_serviceKey:${currentPatientSuggestionScope()}';
+
+  void _rememberSavedMedicalSuggestions(PatientRecord record) {
+    final suggestions = MedicalFieldSuggestions.instance;
+    void remember(String field, String value) {
+      suggestions.remember(
+        service: _medicalSuggestionScope,
+        field: field,
+        value: value,
+      );
+    }
+
+    remember('last_operation', record.lastOperativeDetails);
+    remember('current_treatment', record.currentTreatment);
+    remember('current_dose', record.currentDose);
+    for (final order in record.doctorOrders) {
+      remember('doctor_order', order.text);
+    }
+    for (final reading in record.vitalReadings) {
+      final bloodPressureParts = reading.bp.split('/');
+      remember('systolic_pressure', bloodPressureParts.first);
+      if (bloodPressureParts.length > 1) {
+        remember('diastolic_pressure', bloodPressureParts[1]);
+      }
+      remember('heart_rate', reading.hr);
+      remember('respiratory_rate', reading.rr);
+      remember('oxygen_saturation', reading.spo2);
+      remember('temperature', reading.temp);
+    }
+    void rememberDrain(DrainRecord drain) {
+      remember('drain_name', drain.name);
+      remember('drain_nature', drain.nature);
+      remember('drain_volume', drain.volume);
+      remember('drain_duration', drain.duration);
+    }
+
+    for (final drain in record.drains) {
+      rememberDrain(drain);
+    }
+    for (final assessment in record.dailyAssessments) {
+      remember('physical_examination', assessment.physicalExamination);
+      for (final drain in assessment.drains) {
+        rememberDrain(drain);
+      }
+    }
+    for (final test in record.labs) {
+      remember('lab_result:${test.name}', test.result);
+    }
+    for (final test in record.imaging) {
+      remember('imaging_result:${test.name}', test.result);
+    }
+  }
 
   static const List<String> _signOptions = [
     'Fever',
@@ -998,7 +1056,6 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     'د. محمد العليمي',
   ];
 
-  final ImagePicker _imagePicker = ImagePicker();
   final _basicSectionKey = GlobalKey();
   final _complaintSectionKey = GlobalKey();
   final _dailySectionKey = GlobalKey();
@@ -1264,6 +1321,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       _AttachmentDraft(
         name: image.name.isEmpty ? image.path.split('/').last : image.name,
         path: image.path,
+        uploadedAt: image.uploadedAt,
+        loadingBytes: _repository.downloadFile(image.path),
       ),
   ];
 
@@ -1461,10 +1520,17 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
             draft.name,
             department: widget.department,
           );
+          draft.uploadedAt ??= DateTime.now();
           uploadedPaths.add(draft.path!);
         }
         if (draft.path != null) {
-          images.add(PatientAttachment(path: draft.path!, name: draft.name));
+          images.add(
+            PatientAttachment(
+              path: draft.path!,
+              name: draft.name,
+              uploadedAt: draft.uploadedAt,
+            ),
+          );
         }
       }
       return PatientTest(
@@ -1548,6 +1614,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         updatedBy: currentPatientAuditActor(),
       );
       final saved = await _repository.savePatient(auditedRecord);
+      _rememberSavedMedicalSuggestions(saved);
 
       // Files that were replaced or removed while editing are no longer used.
       final keptPaths = saved.filePaths.toSet();
@@ -1572,7 +1639,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   }
 
   Future<void> _pickImage() async {
-    final image = await _imagePicker.pickImage(source: ImageSource.gallery);
+    final image = await pickPhoto(context);
     if (image == null) return;
 
     final bytes = await image.readAsBytes();
@@ -1756,20 +1823,19 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     ];
 
     return Container(
-      height: 76,
+      height: 56,
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Color(0xFFE7EDF4))),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 0,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
             children: [
-              for (var index = 0; index < sections.length; index++)
+              for (var index = 0; index < sections.length; index++) ...[
+                if (index > 0) const SizedBox(width: 6),
                 _navigationChip(
                   index: index,
                   label: sections[index].$1,
@@ -1777,6 +1843,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                   accent: accent,
                   sectionKey: keys[index],
                 ),
+              ],
             ],
           ),
         ),
@@ -2108,28 +2175,47 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   }
 
   Future<void> _pickAttachmentImages(List<_AttachmentDraft> drafts) async {
-    final images = await _imagePicker.pickMultiImage();
+    final images = await pickPhotos(context);
     if (images.isEmpty) return;
 
     final added = [
       for (final image in images)
-        _AttachmentDraft(name: image.name, bytes: await image.readAsBytes()),
+        _AttachmentDraft(
+          name: image.name,
+          bytes: await image.readAsBytes(),
+          uploadedAt: DateTime.now(),
+        ),
     ];
     setState(() => drafts.addAll(added));
   }
 
   Iterable<_DrugCatalogEntry> _searchDrugOptions(TextEditingValue value) {
     final query = value.text.trim().toLowerCase();
-    if (query.isEmpty) {
-      return _egyptianDrugCatalog;
-    }
-
-    return _egyptianDrugCatalog.where(
-      (drug) =>
-          drug.tradeName.toLowerCase().contains(query) ||
-          drug.genericName.toLowerCase().contains(query) ||
-          drug.strength.toLowerCase().contains(query),
+    final catalogMatches = query.isEmpty
+        ? _egyptianDrugCatalog
+        : _egyptianDrugCatalog.where(
+            (drug) =>
+                drug.tradeName.toLowerCase().contains(query) ||
+                drug.genericName.toLowerCase().contains(query) ||
+                drug.strength.toLowerCase().contains(query),
+          );
+    final savedTreatments = MedicalFieldSuggestions.instance.optionsFor(
+      service: _medicalSuggestionScope,
+      field: 'current_treatment',
+      query: query,
     );
+    return [
+      ...catalogMatches,
+      for (final treatment in savedTreatments)
+        if (!_egyptianDrugCatalog.any(
+          (drug) => drug.tradeName.toLowerCase() == treatment.toLowerCase(),
+        ))
+          _DrugCatalogEntry(
+            tradeName: treatment,
+            genericName: '',
+            strength: '',
+          ),
+    ];
   }
 
   void _syncSelectedDrugFromText(String value) {
@@ -2499,9 +2585,12 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     );
   }
 
-  /// Adds any number of images to a lab or imaging study, shown as removable
-  /// thumbnails.
-  Widget _attachmentPicker(List<_AttachmentDraft> drafts, String noun) {
+  /// Adds any number of images to a lab or imaging study.
+  Widget _attachmentPicker(
+    List<_AttachmentDraft> drafts,
+    String noun, {
+    Key? galleryKey,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2516,52 +2605,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         ),
         if (drafts.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final draft in drafts)
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEAF3FF),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFD9E1EA)),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: draft.bytes != null
-                          ? Image.memory(draft.bytes!, fit: BoxFit.cover)
-                          : Tooltip(
-                              message: draft.name,
-                              child: const Icon(
-                                Icons.image_outlined,
-                                color: Color(0xFF5B6B7B),
-                              ),
-                            ),
-                    ),
-                    PositionedDirectional(
-                      top: -6,
-                      end: -6,
-                      child: InkWell(
-                        onTap: () => setState(() => drafts.remove(draft)),
-                        child: const CircleAvatar(
-                          radius: 10,
-                          backgroundColor: Color(0xFFB91C1C),
-                          child: Icon(
-                            Icons.close,
-                            size: 13,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-            ],
+          _AttachmentDraftGallery(
+            key: galleryKey,
+            drafts: drafts,
+            onRemove: (draft) => setState(() => drafts.remove(draft)),
+            onDateChanged: (draft, date) => setState(() {
+              draft.uploadedAt = date;
+            }),
           ),
         ],
       ],
@@ -2576,7 +2626,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       onSelected: (option) {
         _currentTreatmentController.text = option.tradeName;
         setState(() {
-          _selectedDrugEntry = option;
+          _selectedDrugEntry = option.genericName.isEmpty ? null : option;
         });
       },
       optionsViewBuilder: (context, onSelected, options) {
@@ -2600,9 +2650,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                   return ListTile(
                     dense: true,
                     title: Text(option.tradeName),
-                    subtitle: Text(
-                      '${option.genericName} - ${option.strength}',
-                    ),
+                    subtitle: option.genericName.isEmpty
+                        ? null
+                        : Text('${option.genericName} - ${option.strength}'),
                     onTap: () => onSelected(option),
                   );
                 },
@@ -2696,10 +2746,19 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FB),
         appBar: AppBar(
-          title: Text(widget.isNew ? 'إضافة مريض' : widget.patient.name),
+          backgroundColor: Colors.white,
+          foregroundColor: const Color(0xFF17324D),
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: Text(
+            widget.isNew ? 'إضافة مريض' : widget.patient.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+          ),
           actions: const [AccountButton()],
           bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(76),
+            preferredSize: const Size.fromHeight(56),
             child: _sectionNavigation(
               SurgeryDepartment.accent(widget.department),
             ),
@@ -2724,9 +2783,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
               onPressed: _isSaving ? null : _savePatient,
               style: FilledButton.styleFrom(
                 backgroundColor: SurgeryDepartment.accent(widget.department),
-                padding: const EdgeInsets.symmetric(vertical: 14),
+                padding: const EdgeInsets.symmetric(vertical: 15),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                 ),
               ),
               icon: _isSaving
@@ -2748,13 +2807,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
           ),
         ),
         body: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 14, 12, 24),
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 16),
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: const Color(0xFFE6ECF3)),
               boxShadow: [
                 BoxShadow(
@@ -2767,15 +2826,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'بيانات المريض',
+                _PatientFormHeader(
                   key: _basicSectionKey,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF16324F),
-                  ),
+                  isNew: widget.isNew,
+                  department: widget.department,
+                  accent: SurgeryDepartment.accent(widget.department),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -2785,9 +2842,17 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           GestureDetector(
-                            onTap: _pickImage,
+                            onTap: _selectedImageBytes == null
+                                ? _pickImage
+                                : () => showPhotoViewer(
+                                    context,
+                                    image: Image.memory(
+                                      _selectedImageBytes!,
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
                             child: Container(
-                              height: 190,
+                              height: 150,
                               decoration: BoxDecoration(
                                 color: const Color(0xFFF7FAFD),
                                 borderRadius: BorderRadius.circular(20),
@@ -2815,23 +2880,36 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                         ),
                                       ],
                                     )
-                                  : ClipRRect(
-                                      borderRadius: BorderRadius.circular(20),
-                                      child: Image.memory(
-                                        _selectedImageBytes!,
-                                        fit: BoxFit.cover,
-                                        width: double.infinity,
-                                      ),
+                                  : Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(
+                                              20,
+                                            ),
+                                            child: Image.memory(
+                                              _selectedImageBytes!,
+                                              fit: BoxFit.cover,
+                                              width: double.infinity,
+                                            ),
+                                          ),
+                                        ),
+                                        PositionedDirectional(
+                                          top: 8,
+                                          end: 8,
+                                          child: IconButton.filled(
+                                            tooltip: 'تغيير الصورة',
+                                            onPressed: _pickImage,
+                                            icon: const Icon(
+                                              Icons.photo_camera_back_rounded,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                             ),
                           ),
-                          const SizedBox(height: 10),
-                          Text(
-                            _selectedImageName ?? 'لم يتم اختيار صورة بعد',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: const Color(0xFF6B7B8C),
-                            ),
-                          ),
+                          const SizedBox(height: 4),
                         ],
                       ),
                     ),
@@ -2883,7 +2961,43 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _PatientDetailsField(
+                        controller: _nameController,
+                        label: 'اسم المريض',
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _PatientDropdownField(
+                        label: 'التشخيص',
+                        value: _selectedDiagnosis.isEmpty
+                            ? null
+                            : _selectedDiagnosis,
+                        options: diagnosisOptions,
+                        onAddOption: (option) => setState(() {
+                          _rememberCustomOption(
+                            'diagnosis',
+                            _customDiagnosisOptions,
+                            option,
+                          );
+                        }),
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setState(() {
+                            _selectedDiagnosis = value;
+                            _diagnosisController.text = value;
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -2935,42 +3049,6 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     _isEmergency = value;
                   }),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _PatientDetailsField(
-                        controller: _nameController,
-                        label: 'اسم المريض',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _PatientDropdownField(
-                        label: 'التشخيص',
-                        value: _selectedDiagnosis.isEmpty
-                            ? null
-                            : _selectedDiagnosis,
-                        options: diagnosisOptions,
-                        onAddOption: (option) => setState(() {
-                          _rememberCustomOption(
-                            'diagnosis',
-                            _customDiagnosisOptions,
-                            option,
-                          );
-                        }),
-                        onChanged: (value) {
-                          if (value == null) return;
-                          setState(() {
-                            _selectedDiagnosis = value;
-                            _diagnosisController.text = value;
-                          });
-                        },
-                      ),
-                    ),
-                  ],
-                ),
                 const SizedBox(height: 8),
                 const Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -2983,7 +3061,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 Row(
                   children: [
                     Expanded(
@@ -3041,21 +3119,20 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                 ],
                 Container(
                   key: _complaintSectionKey,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFFFF5F5),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFF5D5D8)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'complaint',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.sick_outlined,
+                        title: 'الشكوى والأعراض',
+                        accent: Color(0xFFD35D6E),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -3071,10 +3148,10 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           children: [
                             Expanded(
                               child: _PatientMultiSelectField(
-                                label: 'Signs',
+                                label: 'العلامات',
                                 values: _selectedSigns,
                                 onTap: () => _showMultiSelectDialog(
-                                  title: 'Select signs',
+                                  title: 'اختر العلامات',
                                   options: _signOptions,
                                   selectedValues: _selectedSigns,
                                   customOptions: _customSignOptions,
@@ -3100,10 +3177,10 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: _PatientMultiSelectField(
-                                label: 'Symptoms',
+                                label: 'الأعراض',
                                 values: _selectedSymptoms,
                                 onTap: () => _showMultiSelectDialog(
-                                  title: 'Select symptoms',
+                                  title: 'اختر الأعراض',
                                   options: _symptomOptions,
                                   selectedValues: _selectedSymptoms,
                                   customOptions: _customSymptomOptions,
@@ -3126,15 +3203,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 _followUpSlotBanner(theme),
                 const SizedBox(height: 12),
-                Text(
-                  'vital signs',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF16324F),
-                  ),
+                const _PatientFormSectionHeading(
+                  icon: Icons.monitor_heart_outlined,
+                  title: 'العلامات الحيوية',
+                  accent: Color(0xFF1E6FD9),
                 ),
                 const SizedBox(height: 10),
                 Directionality(
@@ -3152,6 +3227,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                 FilteringTextInputFormatter.digitsOnly,
                               ],
                               fallbackDirection: TextDirection.ltr,
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'systolic_pressure',
                             ),
                           ),
                           Padding(
@@ -3170,6 +3247,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                 FilteringTextInputFormatter.digitsOnly,
                               ],
                               fallbackDirection: TextDirection.ltr,
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'diastolic_pressure',
                             ),
                           ),
                         ],
@@ -3182,6 +3261,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                               controller: _hrController,
                               label: 'HR',
                               fallbackDirection: TextDirection.ltr,
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'heart_rate',
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -3190,6 +3271,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                               controller: _rrController,
                               label: 'RR',
                               fallbackDirection: TextDirection.ltr,
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'respiratory_rate',
                             ),
                           ),
                         ],
@@ -3207,6 +3290,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           controller: _spo2Controller,
                           label: 'SpO2',
                           fallbackDirection: TextDirection.ltr,
+                          suggestionService: _medicalSuggestionScope,
+                          suggestionField: 'oxygen_saturation',
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -3215,13 +3300,15 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           controller: _tempController,
                           label: 'Temp.',
                           fallbackDirection: TextDirection.ltr,
+                          suggestionService: _medicalSuggestionScope,
+                          suggestionField: 'temperature',
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         flex: 2,
                         child: _PatientDropdownField(
-                          label: 'Conscious level',
+                          label: 'مستوى الوعي',
                           value: _selectedConsciousLevel,
                           options: consciousLevelChoices,
                           onAddOption: (option) => setState(() {
@@ -3255,26 +3342,25 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     'تسجيل قراءة ${_vitalShift.label} - ${_formatDate(_vitalDate)}',
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF0F9FF),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFFBAE6FD)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              'drains',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF16324F),
-                              ),
+                          const Expanded(
+                            child: _PatientFormSectionHeading(
+                              icon: Icons.water_drop_outlined,
+                              title: 'drains',
+                              accent: Color(0xFF1597C5),
                             ),
                           ),
                           _slotChip(),
@@ -3283,7 +3369,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                       const SizedBox(height: 12),
                       _PatientDetailsField(
                         controller: _drainNameController,
-                        label: 'Name of drain',
+                        label: 'اسم المصرف',
+                        suggestionService: _medicalSuggestionScope,
+                        suggestionField: 'drain_name',
                       ),
                       const SizedBox(height: 10),
                       Row(
@@ -3291,28 +3379,37 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           Expanded(
                             child: _PatientDetailsField(
                               controller: _drainNatureController,
-                              label: 'Nature',
+                              label: 'الطبيعة',
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'drain_nature',
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: _PatientDetailsField(
                               controller: _drainVolumeController,
-                              label: 'Volume (mL)',
+                              label: 'الكمية (مل)',
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                     decimal: true,
                                   ),
                               fallbackDirection: TextDirection.ltr,
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'drain_volume',
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
                       _PatientDropdownField(
-                        label: 'Duration',
+                        label: 'المدة',
                         value: _selectedDrainDuration,
                         options: const ['24 hours', '12 hours', 'Manual'],
+                        displayLabels: const {
+                          '24 hours': '24 ساعة',
+                          '12 hours': '12 ساعة',
+                          'Manual': 'يدوي',
+                        },
                         onChanged: (value) => setState(() {
                           _selectedDrainDuration = value;
                           if (value != 'Manual') {
@@ -3324,11 +3421,13 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                         const SizedBox(height: 10),
                         _PatientDetailsField(
                           controller: _drainDurationController,
-                          label: 'Duration (hours)',
+                          label: 'المدة (ساعة)',
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
                           fallbackDirection: TextDirection.ltr,
+                          suggestionService: _medicalSuggestionScope,
+                          suggestionField: 'drain_duration',
                         ),
                       ],
                       const SizedBox(height: 10),
@@ -3339,8 +3438,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                         ),
                         label: Text(
                           _editingDrainIndex == null
-                              ? 'إضافة drain'
-                              : 'حفظ تعديل drain',
+                              ? 'إضافة مصرف'
+                              : 'حفظ تعديل المصرف',
                         ),
                       ),
                       if (_drains.isNotEmpty) ...[
@@ -3388,26 +3487,25 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFFF7ED),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFFFED7AA)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              'Physical examination',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF16324F),
-                              ),
+                          const Expanded(
+                            child: _PatientFormSectionHeading(
+                              icon: Icons.health_and_safety_outlined,
+                              title: 'الفحص السريري',
+                              accent: Color(0xFFD97706),
                             ),
                           ),
                           _slotChip(),
@@ -3416,33 +3514,34 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                       const SizedBox(height: 12),
                       _PatientDetailsField(
                         controller: _physicalExaminationController,
-                        label: 'Examination details',
+                        label: 'تفاصيل الفحص السريري',
                         keyboardType: TextInputType.multiline,
                         maxLines: 5,
                         onChanged: (_) => setState(() {}),
+                        suggestionService: _medicalSuggestionScope,
+                        suggestionField: 'physical_examination',
                       ),
                     ],
                   ),
                 ),
                 _followUpLog(),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
                   key: _historySectionKey,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFF6F3FF),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFDDD6FE)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'history',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.history_edu_outlined,
+                        title: 'التاريخ المرضي والجراحي',
+                        accent: Color(0xFF7C5AC7),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -3458,10 +3557,10 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           children: [
                             Expanded(
                               child: _PatientMultiSelectField(
-                                label: 'Past history',
+                                label: 'تاريخ مرضي',
                                 values: _selectedPastHistory,
                                 onTap: () => _showMultiSelectDialog(
-                                  title: 'Select past history',
+                                  title: 'اختر التاريخ المرضي',
                                   options: _pastHistoryOptions,
                                   selectedValues: _selectedPastHistory,
                                   customOptions: _customPastHistoryOptions,
@@ -3487,10 +3586,10 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: _PatientMultiSelectField(
-                                label: 'Operation history',
+                                label: 'تاريخ العمليات',
                                 values: _selectedOperationHistory,
                                 onTap: () => _showMultiSelectDialog(
-                                  title: 'Select operation history',
+                                  title: 'اختر العمليات السابقة',
                                   options: _operationHistoryOptions,
                                   selectedValues: _selectedOperationHistory,
                                   customOptions: _customOperationHistoryOptions,
@@ -3513,24 +3612,23 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
                   key: _testsSectionKey,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFF0FAF3),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFCDEAD5)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'labs',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.biotech_outlined,
+                        title: 'التحاليل المعملية',
+                        accent: Color(0xFF208B58),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -3636,8 +3734,11 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                       _PatientDetailsField(
                                         controller:
                                             _labResultControllers[labName]!,
-                                        label: '$labName result',
+                                        label: 'نتيجة $labName',
                                         fallbackDirection: TextDirection.ltr,
+                                        suggestionService:
+                                            _medicalSuggestionScope,
+                                        suggestionField: 'lab_result:$labName',
                                       ),
                                       const SizedBox(height: 8),
                                       _attachmentPicker(
@@ -3646,6 +3747,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                           () => [],
                                         ),
                                         'التحليل',
+                                        galleryKey: ValueKey('lab-$labName'),
                                       ),
                                     ],
                                   ),
@@ -3686,23 +3788,22 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFEFF9FB),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFC5E9EE)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'imaging',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.medical_information_outlined,
+                        title: 'الأشعة والفحوصات',
+                        accent: Color(0xFF148A9A),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -3808,8 +3909,12 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                       _PatientDetailsField(
                                         controller:
                                             _imagingResultControllers[imagingName]!,
-                                        label: '$imagingName report',
+                                        label: 'تقرير $imagingName',
                                         fallbackDirection: TextDirection.ltr,
+                                        suggestionService:
+                                            _medicalSuggestionScope,
+                                        suggestionField:
+                                            'imaging_result:$imagingName',
                                       ),
                                       const SizedBox(height: 8),
                                       _attachmentPicker(
@@ -3818,6 +3923,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                                           () => [],
                                         ),
                                         'الأشعة',
+                                        galleryKey: ValueKey(
+                                          'imaging-$imagingName',
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -3858,50 +3966,50 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFFFF8E9),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFF1DEB4)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'last operative details',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.content_cut_outlined,
+                        title: 'تفاصيل آخر عملية',
+                        accent: Color(0xFFC17A13),
                       ),
                       const SizedBox(height: 12),
                       _PatientDetailsField(
                         controller: _lastOperativeDetailsController,
                         label: 'تفاصيل آخر عملية',
+                        suggestionService: _medicalSuggestionScope,
+                        suggestionField: 'last_operation',
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
                   key: _treatmentSectionKey,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFFFF3F8),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFF2D0E0)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'العلاج الحالي',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.medication_outlined,
+                        title: 'العلاج الحالي',
+                        accent: Color(0xFFC04E86),
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -3941,6 +4049,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                               controller: _currentDoseController,
                               label: 'الجرعة',
                               fallbackDirection: TextDirection.ltr,
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'current_dose',
                             ),
                           ),
                         ],
@@ -3948,24 +4058,23 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
                 Container(
                   key: _ordersSectionKey,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FBFF),
+                    color: const Color(0xFFF0FAF7),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFD9E1EA)),
+                    border: Border.all(color: const Color(0xFFCBE9DF)),
+                    boxShadow: _patientFormCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'doctor orders',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF16324F),
-                        ),
+                      const _PatientFormSectionHeading(
+                        icon: Icons.assignment_outlined,
+                        title: 'أوامر الطبيب',
+                        accent: Color(0xFF218672),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -3982,6 +4091,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                             child: _PatientDetailsField(
                               controller: _doctorOrderController,
                               label: 'أمر الطبيب',
+                              suggestionService: _medicalSuggestionScope,
+                              suggestionField: 'doctor_order',
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -4102,11 +4213,325 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
 
 /// An image picked for a lab or imaging study; [path] is set once uploaded.
 class _AttachmentDraft {
-  _AttachmentDraft({required this.name, this.bytes, this.path});
+  _AttachmentDraft({
+    required this.name,
+    this.bytes,
+    this.path,
+    this.uploadedAt,
+    this.loadingBytes,
+  });
 
   final String name;
   final Uint8List? bytes;
   String? path;
+  DateTime? uploadedAt;
+  final Future<Uint8List>? loadingBytes;
+}
+
+class _AttachmentDraftGallery extends StatefulWidget {
+  const _AttachmentDraftGallery({
+    super.key,
+    required this.drafts,
+    required this.onRemove,
+    required this.onDateChanged,
+  });
+
+  final List<_AttachmentDraft> drafts;
+  final ValueChanged<_AttachmentDraft> onRemove;
+  final void Function(_AttachmentDraft draft, DateTime date) onDateChanged;
+
+  @override
+  State<_AttachmentDraftGallery> createState() =>
+      _AttachmentDraftGalleryState();
+}
+
+class _AttachmentDraftGalleryState extends State<_AttachmentDraftGallery> {
+  Future<void> _changeDate(_AttachmentDraft draft) async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: draft.uploadedAt ?? DateTime.now(),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2100),
+    );
+    if (date != null) {
+      widget.onDateChanged(draft, DateTime(date.year, date.month, date.day));
+    }
+  }
+
+  Future<Uint8List> _bytesForDraft(_AttachmentDraft draft) {
+    final bytes = draft.bytes;
+    if (bytes != null) return Future<Uint8List>.value(bytes);
+    final future = draft.loadingBytes;
+    if (future != null) return future;
+    return Future<Uint8List>.error(StateError('Image bytes are unavailable.'));
+  }
+
+  Future<void> _openGallery(int index) async {
+    await showPhotoGalleryViewer(
+      context,
+      images: [for (final draft in widget.drafts) _bytesForDraft(draft)],
+      initialIndex: index,
+    );
+  }
+
+  Widget _image(_AttachmentDraft draft, int index) {
+    Widget imageTapTarget(Uint8List bytes) => InkWell(
+      onTap: () => _openGallery(index),
+      child: Image.memory(bytes, fit: BoxFit.contain),
+    );
+
+    final bytes = draft.bytes;
+    if (bytes != null) return imageTapTarget(bytes);
+    final future = draft.loadingBytes;
+    if (future == null) {
+      return const Center(child: Text('تعذر تحميل الصورة'));
+    }
+    return FutureBuilder<Uint8List>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('تعذر تحميل الصورة'));
+        }
+        final loadedBytes = snapshot.data;
+        if (loadedBytes == null) {
+          return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+        }
+        return imageTapTarget(loadedBytes);
+      },
+    );
+  }
+
+  Widget _draftTile(int index) {
+    final draft = widget.drafts[index];
+    return SizedBox(
+      width: 108,
+      child: Column(
+        children: [
+          Stack(
+            children: [
+              SizedBox(
+                width: 108,
+                height: 96,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ColoredBox(
+                    color: const Color(0xFFEAF3FF),
+                    child: _image(draft, index),
+                  ),
+                ),
+              ),
+              PositionedDirectional(
+                top: 2,
+                end: 2,
+                child: Material(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => widget.onRemove(draft),
+                    child: const Padding(
+                      padding: EdgeInsets.all(5),
+                      child: Icon(Icons.close, size: 15, color: Colors.red),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          TextButton(
+            onPressed: () => _changeDate(draft),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 30),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              draft.uploadedAt == null
+                  ? 'تحديد التاريخ'
+                  : formatPatientDate(draft.uploadedAt!),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (var index = 0; index < widget.drafts.length; index++)
+        _draftTile(index),
+    ],
+  );
+}
+
+class _PatientFormHeader extends StatelessWidget {
+  const _PatientFormHeader({
+    super.key,
+    required this.isNew,
+    required this.department,
+    required this.accent,
+  });
+
+  final bool isNew;
+  final String department;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = isNew ? 'ملف مريض جديد' : 'تحديث ملف المريض';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [accent, Color.lerp(accent, const Color(0xFF10243A), 0.28)!],
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.2),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+            ),
+            child: const Icon(
+              Icons.medical_information_outlined,
+              color: Colors.white,
+              size: 23,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${SurgeryDepartment.label(department)} · سجل سريري منظّم',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.84),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+            ),
+            child: Text(
+              isNew ? 'جديد' : 'تعديل',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PatientFormSectionHeading extends StatelessWidget {
+  const _PatientFormSectionHeading({
+    required this.icon,
+    required this.title,
+    required this.accent,
+  });
+
+  final IconData icon;
+  final String title;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [accent, Color.lerp(accent, Colors.black, 0.14)!],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.18),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Icon(icon, size: 19, color: Colors.white),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Color(0xFF17324D),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                width: 28,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _PatientDetailsField extends StatelessWidget {
@@ -4117,6 +4542,8 @@ class _PatientDetailsField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final TextDirection fallbackDirection;
   final int maxLines;
+  final String? suggestionService;
+  final String? suggestionField;
 
   const _PatientDetailsField({
     required this.controller,
@@ -4126,6 +4553,8 @@ class _PatientDetailsField extends StatelessWidget {
     this.onChanged,
     this.fallbackDirection = TextDirection.rtl,
     this.maxLines = 1,
+    this.suggestionService,
+    this.suggestionField,
   });
 
   TextDirection _resolveTextDirection(String text) {
@@ -4153,15 +4582,19 @@ class _PatientDetailsField extends StatelessWidget {
         (rune >= 0x0061 && rune <= 0x007A);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _textField(
+    BuildContext context,
+    TextEditingController textController, {
+    FocusNode? focusNode,
+  }) {
     return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: controller,
+      valueListenable: textController,
       builder: (context, value, child) {
         final textDirection = _resolveTextDirection(value.text);
 
         return TextField(
-          controller: controller,
+          controller: textController,
+          focusNode: focusNode,
           keyboardType: keyboardType,
           inputFormatters: inputFormatters,
           onChanged: onChanged,
@@ -4173,25 +4606,84 @@ class _PatientDetailsField extends StatelessWidget {
           decoration: InputDecoration(
             labelText: label,
             filled: true,
-            fillColor: const Color(0xFFFDFEFF),
+            fillColor: const Color(0xFFFBFCFF),
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: maxLines > 1 ? 12 : 13,
+            ),
+            labelStyle: const TextStyle(
+              color: Color(0xFF708198),
+              fontWeight: FontWeight.w500,
+            ),
+            floatingLabelStyle: const TextStyle(
+              color: Color(0xFF0E4D92),
+              fontWeight: FontWeight.w700,
+            ),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               borderSide: const BorderSide(color: Color(0xFFD9E1EA)),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               borderSide: const BorderSide(color: Color(0xFFD9E1EA)),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               borderSide: const BorderSide(
                 color: Color(0xFF0E4D92),
-                width: 1.4,
+                width: 1.6,
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final service = suggestionService;
+    final field = suggestionField;
+    if (service == null || field == null) {
+      return _textField(context, controller);
+    }
+
+    return RawAutocomplete<String>(
+      textEditingController: controller,
+      optionsBuilder: (value) => MedicalFieldSuggestions.instance.optionsFor(
+        service: service,
+        field: field,
+        query: value.text,
+      ),
+      fieldViewBuilder: (context, textController, focusNode, onSubmitted) =>
+          _textField(context, textController, focusNode: focusNode),
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Material(
+          elevation: 5,
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220, maxWidth: 380),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              shrinkWrap: true,
+              children: [
+                for (final option in options)
+                  ListTile(
+                    dense: true,
+                    title: Text(
+                      option,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => onSelected(option),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -4205,6 +4697,7 @@ class _PatientDropdownField extends StatefulWidget {
   /// When set, the list ends with an "add new item" entry; the typed item is
   /// passed here and then selected.
   final ValueChanged<String>? onAddOption;
+  final Map<String, String>? displayLabels;
   final Color? fillColor;
   final Color? borderColor;
   final EdgeInsetsGeometry? contentPadding;
@@ -4216,6 +4709,7 @@ class _PatientDropdownField extends StatefulWidget {
     required this.options,
     required this.onChanged,
     this.onAddOption,
+    this.displayLabels,
     this.fillColor,
     this.borderColor,
     this.contentPadding,
@@ -4234,6 +4728,7 @@ class _PatientDropdownFieldState extends State<_PatientDropdownField> {
 
   List<String> get options => widget.options;
   TextStyle? get textStyle => widget.textStyle;
+  String _displayLabel(String value) => widget.displayLabels?[value] ?? value;
 
   Future<void> _handleChanged(String? selected) async {
     if (selected != _addNewValue) {
@@ -4277,7 +4772,7 @@ class _PatientDropdownFieldState extends State<_PatientDropdownField> {
           (option) => DropdownMenuItem<String>(
             value: option,
             child: Text(
-              option,
+              _displayLabel(option),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: textStyle,
@@ -4308,7 +4803,7 @@ class _PatientDropdownFieldState extends State<_PatientDropdownField> {
             (option) => Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                option,
+                _displayLabel(option),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textStyle,
@@ -4328,15 +4823,15 @@ class _PatientDropdownFieldState extends State<_PatientDropdownField> {
             widget.contentPadding ??
             const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(color: borderColor ?? const Color(0xFFD9E1EA)),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(color: borderColor ?? const Color(0xFFD9E1EA)),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(
             color: borderColor ?? const Color(0xFF0E4D92),
             width: 1.4,
@@ -4423,16 +4918,21 @@ class _PatientMultiSelectField extends StatelessWidget {
           filled: true,
           fillColor: const Color(0xFFFDFEFF),
           suffixIcon: const Icon(Icons.keyboard_arrow_down_rounded),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 13,
+          ),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             borderSide: const BorderSide(color: Color(0xFFD9E1EA)),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             borderSide: const BorderSide(color: Color(0xFFD9E1EA)),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             borderSide: const BorderSide(color: Color(0xFF0E4D92), width: 1.4),
           ),
         ),

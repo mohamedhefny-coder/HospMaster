@@ -20,6 +20,17 @@ ServiceAccessEntry entry(
 
 void main() {
   group('ServiceAccess', () {
+    test('specialty clinics are registered as independent services', () {
+      expect(
+        HospService.values.map((service) => service.key),
+        containsAll([
+          'bariatric_surgery_clinic',
+          'internal_medicine_clinic',
+          'nutrition_clinic',
+        ]),
+      );
+    });
+
     test('only approved services of the signed-in user are allowed', () {
       final access = ServiceAccess.forUser(
         [
@@ -68,6 +79,36 @@ void main() {
 
       expect(access.workspaceIds[HospService.obgynClinic], 'workspace-1');
       expect(access.workspaceCodes[HospService.obgynClinic], 'HM-ABC123');
+    });
+
+    test('approved service uses its workspace display name', () {
+      final service = HospService.obgynClinic;
+      final entry = ServiceAccessEntry.fromRow(
+        {
+          'id': 'named-obgyn',
+          'user_id': 'u1',
+          'email': 'doc@example.com',
+          'service': service.key,
+          'status': 'approved',
+          'workspace_id': 'workspace-1',
+          'service_workspaces': {
+            'code': 'HM-ABC123',
+            'display_name': 'عيادة د. أحمد',
+          },
+        },
+        availableServices: [service],
+      );
+      final access = ServiceAccess.forUser(
+        [entry],
+        isAdmin: false,
+        userId: 'u1',
+        email: 'doc@example.com',
+        availableServices: [service],
+      );
+
+      expect(access.approved.single.label(true), 'عيادة د. أحمد');
+      expect(access.approved.single, service);
+      expect(access.workspaceCodes[service], 'HM-ABC123');
     });
 
     test(
@@ -190,6 +231,45 @@ void main() {
 
     expect(find.text('جراحة الأورام'), findsOneWidget);
     expect(find.text('الجراحة العامة'), findsNothing);
+  });
+
+  testWidgets('dashboard displays the assigned service name', (tester) async {
+    final service = HospService.obgynClinic.withDisplayName('عيادة د. أحمد');
+    await tester.pumpWidget(
+      MaterialApp(home: HospitalDashboard(services: <HospService>{service})),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('إدارة العيادات'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('عيادة د. أحمد'), findsNWidgets(2));
+  });
+
+  testWidgets('clinic manager lists all three specialty clinics', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HospitalDashboard(
+          isGuest: true,
+          services: <HospService>{
+            HospService.bariatricSurgeryClinic,
+            HospService.internalMedicineClinic,
+            HospService.nutritionClinic,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('إدارة العيادات'));
+    await tester.tap(find.text('إدارة العيادات'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('عيادة جراحات السمنة'), findsOneWidget);
+    expect(find.text('عيادة الباطنة'), findsOneWidget);
+    expect(find.text('عيادة التغذية'), findsOneWidget);
   });
 
   testWidgets('department manager uses compact department cards', (

@@ -49,6 +49,11 @@ String currentPatientAuditActor() {
   return user.id;
 }
 
+String currentPatientSuggestionScope() {
+  if (!SurgerySupabaseConfig.isConfigured) return 'guest';
+  return Supabase.instance.client.auth.currentUser?.id ?? 'guest';
+}
+
 class SurgeryPatientRepository {
   SurgeryPatientRepository({SupabaseClient? client}) : _clientOverride = client;
 

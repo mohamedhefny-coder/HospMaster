@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
+import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
 
 void main() {
   test('OB/GYN patient data round-trips through Supabase columns', () {
@@ -9,6 +10,7 @@ void main() {
       age: '31',
       phone: '01012345678',
       bloodGroup: 'A+',
+      fatherBloodGroup: 'O-',
       visitType: 'Antenatal',
       complaint: 'Routine antenatal follow-up',
       gravida: 2,
@@ -32,6 +34,7 @@ void main() {
 
     expect(restored.id, 'patient-id');
     expect(restored.name, patient.name);
+    expect(restored.fatherBloodGroup, 'O-');
     expect(restored.visitType, patient.visitType);
     expect(restored.complaint, patient.complaint);
     expect(restored.gravida, 2);
@@ -40,6 +43,84 @@ void main() {
     expect(restored.drugHistory, patient.drugHistory);
     expect(restored.operativeHistory, patient.operativeHistory);
     expect(restored.notes, patient.notes);
+  });
+
+  test('Rh injection estimate uses both parents Rh factors', () {
+    ClinicPatient patient(String mother, String father) => ClinicPatient(
+      name: 'Patient',
+      bloodGroup: mother,
+      fatherBloodGroup: father,
+    );
+
+    expect(patient('A-', 'B+').mayNeedRhInjection, isTrue);
+    expect(patient('A-', 'B-').mayNeedRhInjection, isFalse);
+    expect(patient('A+', 'B+').mayNeedRhInjection, isFalse);
+    expect(patient('', 'B+').mayNeedRhInjection, isNull);
+  });
+
+  testWidgets('patient card shows the Rh estimate when father group is known', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ObgynPatientSummaryCard(
+            patient: ClinicPatient(
+              name: 'Salma Ahmed',
+              bloodGroup: 'A-',
+              fatherBloodGroup: 'B+',
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('الأب: B+'), findsOneWidget);
+    expect(find.text('قد تحتاج Anti-D · يلزم تقييم الطبيب'), findsOneWidget);
+  });
+
+  testWidgets('patient form saves the selected father blood group', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    ClinicPatient? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () async {
+                result = await Navigator.of(context).push<ClinicPatient>(
+                  MaterialPageRoute(
+                    builder: (_) => const ObgynPatientFormPage(),
+                  ),
+                );
+              },
+              child: const Text('Open form'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open form'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'الاسم *'),
+      'Salma Ahmed',
+    );
+    await tester.ensureVisible(find.text('A-').first);
+    await tester.tap(find.text('A-').first);
+    await tester.ensureVisible(find.text('فصيلة دم الأب'));
+    await tester.tap(find.text('B+').last);
+    await tester.ensureVisible(find.text('حفظ ملف المريضة'));
+    await tester.tap(find.text('حفظ ملف المريضة'));
+    await tester.pumpAndSettle();
+
+    expect(result?.bloodGroup, 'A-');
+    expect(result?.fatherBloodGroup, 'B+');
+    expect(result?.mayNeedRhInjection, isTrue);
   });
 
   testWidgets(

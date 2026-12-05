@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:hospmaster/clinic/obgyn_followup_forms.dart';
 import 'package:hospmaster/clinic/obgyn_records.dart';
 import 'package:hospmaster/surgery/custom_field_options.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:image_picker/image_picker.dart';
 
 const _rose = Color(0xFFD6457F);
@@ -21,6 +22,7 @@ class ClinicPatient {
     this.phone = '',
     this.address = '',
     this.bloodGroup = '',
+    this.fatherBloodGroup = '',
     this.visitType = '',
     this.complaint = '',
     this.gravida = 0,
@@ -46,6 +48,7 @@ class ClinicPatient {
   final String phone;
   final String address;
   final String bloodGroup;
+  final String fatherBloodGroup;
   final String visitType;
   final String complaint;
   final int gravida;
@@ -69,6 +72,11 @@ class ClinicPatient {
 
   DateTime? get edd => lmp?.add(const Duration(days: 280));
 
+  bool? get mayNeedRhInjection {
+    if (bloodGroup.isEmpty || fatherBloodGroup.isEmpty) return null;
+    return bloodGroup.endsWith('-') && fatherBloodGroup.endsWith('+');
+  }
+
   ClinicPatient withImages(List<String> images) => ClinicPatient(
     name: name,
     id: id,
@@ -77,6 +85,7 @@ class ClinicPatient {
     phone: phone,
     address: address,
     bloodGroup: bloodGroup,
+    fatherBloodGroup: fatherBloodGroup,
     visitType: visitType,
     complaint: complaint,
     gravida: gravida,
@@ -108,6 +117,7 @@ class ClinicPatient {
       phone: json['phone'] as String? ?? '',
       address: json['address'] as String? ?? '',
       bloodGroup: json['blood_group'] as String? ?? '',
+      fatherBloodGroup: json['father_blood_group'] as String? ?? '',
       visitType: json['visit_type'] as String? ?? '',
       complaint: json['complaint'] as String? ?? '',
       gravida: (json['gravida'] as num?)?.toInt() ?? 0,
@@ -137,6 +147,8 @@ class ClinicPatient {
     // Sent only when filled so saving works before the address migration.
     if (address.isNotEmpty) 'address': address,
     'blood_group': bloodGroup,
+    // Sent only when filled so older installations can still save records.
+    if (fatherBloodGroup.isNotEmpty) 'father_blood_group': fatherBloodGroup,
     'visit_type': visitType,
     'complaint': complaint,
     'gravida': gravida,
@@ -399,6 +411,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   List<XFile> _photos = [];
   List<XFile> _scanFiles = [];
   String _bloodGroup = '';
+  String _fatherBloodGroup = '';
   int _visit = 0;
   int _gravida = 0;
   int _para = 0;
@@ -466,6 +479,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     phone: _phone.text.trim(),
     address: _address.text.trim(),
     bloodGroup: _bloodGroup,
+    fatherBloodGroup: _fatherBloodGroup,
     visitType: _visitTypes[_visit].$3,
     complaint: _complaintValue,
     gravida: _gravida,
@@ -551,7 +565,8 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   }
 
   Future<void> _pickImages({required bool forScan}) async {
-    final picked = await ImagePicker().pickMultiImage(
+    final picked = await pickPhotos(
+      context,
       imageQuality: 85,
       maxWidth: 2048,
       maxHeight: 2048,
@@ -816,6 +831,25 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                               selected: _bloodGroup == g,
                               onTap: () => setState(
                                 () => _bloodGroup = _bloodGroup == g ? '' : g,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      _caption(tr('فصيلة دم الأب', 'Father blood group')),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final g in _bloodGroups)
+                            _pill(
+                              g,
+                              selected: _fatherBloodGroup == g,
+                              onTap: () => setState(
+                                () => _fatherBloodGroup = _fatherBloodGroup == g
+                                    ? ''
+                                    : g,
                               ),
                             ),
                         ],
@@ -1465,23 +1499,19 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     String label,
     List<XFile> files, {
     required bool forScan,
-  }) => Wrap(
-    spacing: 8,
-    runSpacing: 6,
-    crossAxisAlignment: WrapCrossAlignment.center,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       OutlinedButton.icon(
         onPressed: () => _pickImages(forScan: forScan),
         icon: const Icon(Icons.add_photo_alternate_rounded),
         label: Text(label),
       ),
-      for (final (index, file) in files.indexed)
-        InputChip(
-          label: SizedBox(
-            width: 90,
-            child: Text(file.name, overflow: TextOverflow.ellipsis),
-          ),
-          onDeleted: () => setState(() {
+      if (files.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        PhotoSelectionGallery(
+          files: files,
+          onRemove: (index) => setState(() {
             final updated = [...files]..removeAt(index);
             if (forScan) {
               _scanFiles = updated;
@@ -1490,6 +1520,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
             }
           }),
         ),
+      ],
     ],
   );
 

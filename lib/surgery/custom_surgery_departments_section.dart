@@ -145,17 +145,30 @@ class _CustomSurgeryDepartmentsSectionState
             runSpacing: 8,
             children: [
               for (var index = 0; index < visibleDepartments.length; index++)
-                SizedBox(
-                  width: widget.wide ? 250 : double.infinity,
-                  child: widget.cardBuilder(
-                    title: visibleDepartments[index].name,
-                    arabicTitle: visibleDepartments[index].name,
-                    arabicDescription: 'إدارة ملف المرضى ومتابعة القسم',
-                    description: 'Patient records and department follow-up',
-                    icon: Icons.medical_services_outlined,
-                    colors: _colors[index % _colors.length],
-                    onTap: () => widget.onOpen(visibleDepartments[index]),
-                  ),
+                Builder(
+                  builder: (context) {
+                    final department = visibleDepartments[index];
+                    final service =
+                        widget.services
+                            ?.where(
+                              (item) => item.key == department.service.key,
+                            )
+                            .firstOrNull ??
+                        department.service;
+                    final title = service.label(true);
+                    return SizedBox(
+                      width: widget.wide ? 250 : double.infinity,
+                      child: widget.cardBuilder(
+                        title: title,
+                        arabicTitle: title,
+                        arabicDescription: 'إدارة ملف المرضى ومتابعة القسم',
+                        description: 'Patient records and department follow-up',
+                        icon: Icons.medical_services_outlined,
+                        colors: _colors[index % _colors.length],
+                        onTap: () => widget.onOpen(department),
+                      ),
+                    );
+                  },
                 ),
             ],
           ),

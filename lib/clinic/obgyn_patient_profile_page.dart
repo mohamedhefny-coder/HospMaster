@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/obgyn_document_actions.dart';
@@ -7,7 +6,7 @@ import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
 import 'package:hospmaster/clinic/obgyn_widgets.dart';
 import 'package:hospmaster/clinic/obgyn_followup_sections.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 
 const _rose = Color(0xFFD6457F);
 const _roseDark = Color(0xFF8F2858);
@@ -831,53 +830,13 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
     );
   }
 
-  bool get _canUseCamera =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
-
   Future<void> _addPhotos() async {
-    final source = _canUseCamera
-        ? await showModalBottomSheet<ImageSource>(
-            context: context,
-            builder: (context) => SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.photo_library_rounded),
-                    title: const Text('من المعرض · Gallery'),
-                    onTap: () => Navigator.pop(context, ImageSource.gallery),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.photo_camera_rounded),
-                    title: const Text('الكاميرا · Camera'),
-                    onTap: () => Navigator.pop(context, ImageSource.camera),
-                  ),
-                ],
-              ),
-            ),
-          )
-        : ImageSource.gallery;
-    if (source == null || !mounted) return;
-
-    final picker = ImagePicker();
-    final List<XFile> picked;
-    if (source == ImageSource.camera) {
-      final photo = await picker.pickImage(
-        source: source,
-        imageQuality: 85,
-        maxWidth: 2048,
-        maxHeight: 2048,
-      );
-      picked = photo == null ? const [] : [photo];
-    } else {
-      picked = await picker.pickMultiImage(
-        imageQuality: 85,
-        maxWidth: 2048,
-        maxHeight: 2048,
-      );
-    }
+    final picked = await pickPhotos(
+      context,
+      imageQuality: 85,
+      maxWidth: 2048,
+      maxHeight: 2048,
+    );
     if (picked.isEmpty || !mounted) return;
 
     final repository = widget.repository!;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'obgyn_patient_form_page.dart';
@@ -552,7 +553,8 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
   }
 
   Future<void> _pickImages() async {
-    final picked = await ImagePicker().pickMultiImage(
+    final picked = await pickPhotos(
+      context,
       imageQuality: 85,
       maxWidth: 2048,
       maxHeight: 2048,
@@ -636,25 +638,22 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
         ),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               OutlinedButton.icon(
                 onPressed: _pickImages,
                 icon: const Icon(Icons.add_photo_alternate_rounded),
                 label: const Text('إرفاق صور السونار'),
               ),
-              for (final (index, file) in _files.indexed)
-                InputChip(
-                  label: SizedBox(
-                    width: 90,
-                    child: Text(file.name, overflow: TextOverflow.ellipsis),
-                  ),
-                  onDeleted: () =>
+              if (_files.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                PhotoSelectionGallery(
+                  files: _files,
+                  onRemove: (index) =>
                       setState(() => _files = [..._files]..removeAt(index)),
                 ),
+              ],
             ],
           ),
         ),

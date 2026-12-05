@@ -120,6 +120,24 @@ class HospService {
     englishName: 'Pediatrics Clinic',
     icon: Icons.child_care_rounded,
   );
+  static const bariatricSurgeryClinic = HospService._(
+    key: 'bariatric_surgery_clinic',
+    arabicName: 'عيادة جراحات السمنة',
+    englishName: 'Bariatric Surgery Clinic',
+    icon: Icons.monitor_weight_outlined,
+  );
+  static const internalMedicineClinic = HospService._(
+    key: 'internal_medicine_clinic',
+    arabicName: 'عيادة الباطنة',
+    englishName: 'Internal Medicine Clinic',
+    icon: Icons.medical_services_outlined,
+  );
+  static const nutritionClinic = HospService._(
+    key: 'nutrition_clinic',
+    arabicName: 'عيادة التغذية',
+    englishName: 'Nutrition Clinic',
+    icon: Icons.restaurant_menu_outlined,
+  );
   static const otherWaitingLists = HospService._(
     key: 'other_waiting_lists',
     arabicName: 'قوائم انتظار الأقسام الأخرى',
@@ -142,6 +160,9 @@ class HospService {
     maxillofacialSurgery,
     obgynClinic,
     pediatricsClinic,
+    bariatricSurgeryClinic,
+    internalMedicineClinic,
+    nutritionClinic,
     otherWaitingLists,
   ];
 
@@ -179,6 +200,15 @@ class HospService {
     icon: Icons.medical_services_outlined,
     departmentKey: id,
     isSurgicalDepartment: true,
+  );
+
+  HospService withDisplayName(String name) => HospService._(
+    key: key,
+    arabicName: name,
+    englishName: name,
+    icon: icon,
+    departmentKey: departmentKey,
+    isSurgicalDepartment: isSurgicalDepartment,
   );
 
   final String key;
@@ -249,6 +279,7 @@ class ServiceAccessEntry {
     this.requestedAt,
     this.workspaceId,
     this.workspaceCode,
+    this.workspaceName,
   });
 
   factory ServiceAccessEntry.fromRow(
@@ -267,6 +298,8 @@ class ServiceAccessEntry {
       requestedAt: DateTime.tryParse(row['requested_at'] as String? ?? ''),
       workspaceId: row['workspace_id'] as String?,
       workspaceCode: (row['service_workspaces'] as Map?)?['code'] as String?,
+      workspaceName:
+          (row['service_workspaces'] as Map?)?['display_name'] as String?,
     );
   }
 
@@ -278,6 +311,7 @@ class ServiceAccessEntry {
   final DateTime? requestedAt;
   final String? workspaceId;
   final String? workspaceCode;
+  final String? workspaceName;
 }
 
 class ServiceWorkspace {
@@ -285,6 +319,7 @@ class ServiceWorkspace {
     required this.id,
     required this.service,
     required this.code,
+    this.displayName = '',
     this.isLegacy = false,
   });
 
@@ -293,13 +328,27 @@ class ServiceWorkspace {
         id: row['id'] as String,
         service: row['service'] as String,
         code: row['code'] as String,
+        displayName: row['display_name'] as String? ?? '',
         isLegacy: row['is_legacy'] as bool? ?? false,
       );
 
   final String id;
   final String service;
   final String code;
+  final String displayName;
   final bool isLegacy;
+}
+
+class ServiceWorkspaceAssignment {
+  const ServiceWorkspaceAssignment({
+    required this.service,
+    this.workspaceId,
+    this.displayName,
+  });
+
+  final HospService service;
+  final String? workspaceId;
+  final String? displayName;
 }
 
 /// A registered account as listed for admins.
@@ -371,11 +420,17 @@ class ServiceAccess {
       final mine =
           (userId != null && entry.userId == userId) || entry.email == mail;
       if (mine) {
-        statuses[service] = entry.status;
+        final displayName = entry.workspaceName?.trim() ?? '';
+        final accessService = displayName.isEmpty
+            ? service
+            : service.withDisplayName(displayName);
+        statuses[accessService] = entry.status;
         if (entry.status == AccessStatus.approved) {
-          if (entry.workspaceId case final id?) workspaceIds[service] = id;
+          if (entry.workspaceId case final id?) {
+            workspaceIds[accessService] = id;
+          }
           if (entry.workspaceCode case final code?) {
-            workspaceCodes[service] = code;
+            workspaceCodes[accessService] = code;
           }
         }
       }
@@ -450,7 +505,9 @@ class ServiceAccessRepository {
   ) async {
     final rows = await _client
         .from(_table)
-        .select('*, service_workspaces!service_access_workspace_id_fkey(code)')
+        .select(
+          '*, service_workspaces!service_access_workspace_id_fkey(code, display_name)',
+        )
         .order('requested_at', ascending: false);
     return rows
         .map(
@@ -535,27 +592,43 @@ class ServiceAccessRepository {
 
   /// Pre-approves [services] for [email]. The user receives them when they
   /// sign up or sign in with that address.
-  Future<void> grant(String email, Iterable<HospService> services) async {
+  Future<void> grant(
+    String email,
+    Iterable<ServiceWorkspaceAssignment> assignments,
+  ) async {
     final mail = email.trim().toLowerCase();
-    for (final service in services) {
+    for (final assignment in assignments) {
       await _client.rpc(
         'admin_grant_service',
-        params: {'p_email': mail, 'p_service': service.key},
+        params: {
+          'p_email': mail,
+          'p_service': assignment.service.key,
+          'p_workspace_id': assignment.workspaceId,
+          'p_display_name': assignment.displayName,
+        },
       );
     }
   }
 
-  Future<void> approve(String id, {String? workspaceId}) async {
+  Future<void> approve(
+    String id, {
+    String? workspaceId,
+    String? workspaceName,
+  }) async {
     await _client.rpc(
       'admin_resolve_service_access',
-      params: {'p_access_id': id, 'p_workspace_id': workspaceId},
+      params: {
+        'p_access_id': id,
+        'p_workspace_id': workspaceId,
+        'p_display_name': workspaceName,
+      },
     );
   }
 
   Future<List<ServiceWorkspace>> listWorkspaces(HospService service) async {
     final rows = await _client
         .from('service_workspaces')
-        .select('id, service, code, is_legacy')
+        .select('id, service, code, display_name, is_legacy')
         .eq('service', service.key)
         .order('created_at');
     return [

@@ -60,6 +60,10 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>يُستخدم للوصول إلى الكاميرا والتقاط صور المرضى والمرفقات الطبية.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>يُستخدم لاختيار صور المرضى والمرفقات الطبية من المعرض.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

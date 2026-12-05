@@ -8,7 +8,9 @@ import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
 import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
+import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
+import 'package:hospmaster/shared/install_app_buttons.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/custom_waiting_lists_section.dart';
 import 'package:hospmaster/surgery/custom_surgery_departments_section.dart';
@@ -40,7 +42,13 @@ enum AppTab {
   patients,
 }
 
-enum ClinicKind { obgyn, pediatrics }
+enum ClinicKind {
+  obgyn,
+  pediatrics,
+  bariatricSurgery,
+  internalMedicine,
+  nutrition,
+}
 
 enum ObgynMainTab { visits, visitReason }
 
@@ -167,6 +175,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   bool _isSavingObgynPatient = false;
   String? _obgynPatientsError;
   final List<PediatricPatient> _pediatricPatients = [];
+  final List<SpecialtyClinicPatient> _specialtyClinicPatients = [];
+  String _specialtyPatientSearch = '';
+  final TextEditingController _specialtyPatientSearchController =
+      TextEditingController();
   final bool _isArabic = true;
   String? _doctorName;
   bool _doctorNamePrompted = false;
@@ -176,6 +188,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   bool get _rtl => _isArabic;
 
   bool _can(HospService service) => widget.services?.contains(service) ?? true;
+  HospService _serviceFor(HospService service) =>
+      widget.services?.where((item) => item.key == service.key).firstOrNull ??
+      service;
   bool get _canSurgeryDepartments =>
       widget.services == null ||
       widget.services!.any((service) => service.isSurgicalDepartment);
@@ -183,7 +198,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       _can(HospService.pediatricSurgery) || _can(HospService.otherWaitingLists);
   bool get _canHospital => _canSurgeryDepartments || _canWaitingLists;
   bool get _canClinics =>
-      _can(HospService.obgynClinic) || _can(HospService.pediatricsClinic);
+      _can(HospService.obgynClinic) ||
+      _can(HospService.pediatricsClinic) ||
+      _can(HospService.bariatricSurgeryClinic) ||
+      _can(HospService.internalMedicineClinic) ||
+      _can(HospService.nutritionClinic);
   bool get _canMedicalParameters =>
       widget.services == null || isCurrentUserAdmin();
   String tr(String ar, String en) => _isArabic ? ar : en;
@@ -374,6 +393,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   @override
   void dispose() {
     _obgynPatientSearchController.dispose();
+    _specialtyPatientSearchController.dispose();
     super.dispose();
   }
 
@@ -442,6 +462,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     final controls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        InstallAppButtons(isArabic: _isArabic),
         IconButton(
           tooltip: tr('العودة إلى الأوضاع', 'Back to modes'),
           onPressed: _backToModes,
@@ -491,7 +512,13 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       child: widget.isGuest
           ? Row(children: [back, const Spacer(), controls])
           : compact
-          ? Row(children: [back, Expanded(child: greeting), controls])
+          ? Row(
+              children: [
+                back,
+                Expanded(child: greeting),
+                controls,
+              ],
+            )
           : wide
           ? Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -901,8 +928,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 SizedBox(
                   width: wide ? 250 : double.infinity,
                   child: _managerCard(
-                    title: service.englishName,
-                    arabicTitle: service.arabicName,
+                    title: _serviceFor(service).englishName,
+                    arabicTitle: _serviceFor(service).arabicName,
                     arabicDescription: 'إدارة ملف المرضى ومتابعة القسم',
                     description: 'Patient records and department follow-up',
                     icon: service.icon,
@@ -916,7 +943,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                             ? _demoSurgeryRepository
                             : null,
                         department: service.departmentKey ?? service.key,
-                        departmentName: service.label(_isArabic),
+                        departmentName: _serviceFor(service).label(_isArabic),
                       ),
                     ),
                   ),
@@ -1340,20 +1367,53 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
 
   Future<void> _showAddClinicPatient(ClinicKind kind) async {
     final navigator = Navigator.of(context);
-    switch (kind) {
-      case ClinicKind.obgyn:
-        await _showAddObgynPatient(navigator);
-      case ClinicKind.pediatrics:
-        final patient = await navigator.push<PediatricPatient>(
-          MaterialPageRoute(
-            builder: (_) => PediatricPatientFormPage(isArabic: _isArabic),
-          ),
-        );
-        if (patient != null && mounted) {
-          setState(() => _pediatricPatients.insert(0, patient));
-        }
+    if (kind == ClinicKind.obgyn) {
+      await _showAddObgynPatient(navigator);
+      return;
+    }
+    if (kind == ClinicKind.pediatrics) {
+      final patient = await navigator.push<PediatricPatient>(
+        MaterialPageRoute(
+          builder: (_) => PediatricPatientFormPage(isArabic: _isArabic),
+        ),
+      );
+      if (patient != null && mounted) {
+        setState(() => _pediatricPatients.insert(0, patient));
+      }
+      return;
+    }
+    final patient = await navigator.push<SpecialtyClinicPatient>(
+      MaterialPageRoute(
+        builder: (_) => SpecialtyClinicPatientFormPage(
+          type: _specialtyTypeFor(kind),
+          isArabic: _isArabic,
+          clinicName: _serviceFor(_serviceForClinic(kind)).label(_isArabic),
+        ),
+      ),
+    );
+    if (patient != null && mounted) {
+      setState(() => _specialtyClinicPatients.insert(0, patient));
     }
   }
+
+  SpecialtyClinicType _specialtyTypeFor(ClinicKind kind) => switch (kind) {
+    ClinicKind.bariatricSurgery => SpecialtyClinicType.bariatricSurgery,
+    ClinicKind.internalMedicine => SpecialtyClinicType.internalMedicine,
+    ClinicKind.nutrition => SpecialtyClinicType.nutrition,
+    ClinicKind.obgyn || ClinicKind.pediatrics => throw ArgumentError.value(
+      kind,
+      'kind',
+      'This clinic has a dedicated patient form.',
+    ),
+  };
+
+  HospService _serviceForClinic(ClinicKind kind) => switch (kind) {
+    ClinicKind.obgyn => HospService.obgynClinic,
+    ClinicKind.pediatrics => HospService.pediatricsClinic,
+    ClinicKind.bariatricSurgery => HospService.bariatricSurgeryClinic,
+    ClinicKind.internalMedicine => HospService.internalMedicineClinic,
+    ClinicKind.nutrition => HospService.nutritionClinic,
+  };
 
   Future<void> _showAddObgynPatient(NavigatorState navigator) async {
     final hasSignedInAccess =
@@ -1493,8 +1553,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     ? 280
                     : double.infinity,
                 child: _managerCard(
-                  title: 'Obstetrics & Gynecology Clinic',
-                  arabicTitle: 'عيادة النسا والتوليد',
+                  title: _serviceFor(HospService.obgynClinic).englishName,
+                  arabicTitle: _serviceFor(HospService.obgynClinic).arabicName,
                   arabicDescription: 'إدارة مرضى عيادة النسا والتوليد',
                   description: 'Manage Obstetrics & Gynecology clinic patients',
                   icon: Icons.pregnant_woman_rounded,
@@ -1522,8 +1582,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     ? 280
                     : double.infinity,
                 child: _managerCard(
-                  title: 'Pediatrics Clinic',
-                  arabicTitle: 'عيادة الأطفال',
+                  title: _serviceFor(HospService.pediatricsClinic).englishName,
+                  arabicTitle: _serviceFor(
+                    HospService.pediatricsClinic,
+                  ).arabicName,
                   arabicDescription:
                       'إدارة مرضى عيادة الأطفال والنمو والتطعيمات',
                   description:
@@ -1537,13 +1599,71 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   },
                 ),
               ),
+            if (_can(HospService.bariatricSurgeryClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.bariatricSurgery,
+                service: HospService.bariatricSurgeryClinic,
+                descriptionAr:
+                    'متابعة الوزن والتاريخ الصحي والتقييم قبل جراحات السمنة',
+                descriptionEn:
+                    'Weight history and structured bariatric assessment',
+                colors: const [Color(0xFF8052C8), Color(0xFF4E2C87)],
+              ),
+            if (_can(HospService.internalMedicineClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.internalMedicine,
+                service: HospService.internalMedicineClinic,
+                descriptionAr: 'الشكوى والعلامات الحيوية والأمراض المزمنة',
+                descriptionEn:
+                    'Presenting concerns, vital signs, and chronic conditions',
+                colors: const [Color(0xFF1E9B8B), Color(0xFF075C56)],
+              ),
+            if (_can(HospService.nutritionClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.nutrition,
+                service: HospService.nutritionClinic,
+                descriptionAr: 'التاريخ الغذائي والنشاط والأهداف الفردية',
+                descriptionEn:
+                    'Diet history, activity, and individual nutrition goals',
+                colors: const [Color(0xFF72B85B), Color(0xFF326D32)],
+              ),
           ],
         ),
       ],
     );
   }
 
+  Widget _specialtyClinicCard({
+    required ClinicKind kind,
+    required HospService service,
+    required String descriptionAr,
+    required String descriptionEn,
+    required List<Color> colors,
+  }) => SizedBox(
+    width: MediaQuery.sizeOf(context).width >= 900 ? 280 : double.infinity,
+    child: _managerCard(
+      title: _serviceFor(service).englishName,
+      arabicTitle: _serviceFor(service).arabicName,
+      arabicDescription: descriptionAr,
+      description: descriptionEn,
+      icon: service.icon,
+      colors: colors,
+      onTap: () async {
+        if (await _ensureDoctorName() && mounted) {
+          setState(() {
+            _openClinic = kind;
+            _specialtyPatientSearch = '';
+            _specialtyPatientSearchController.clear();
+          });
+        }
+      },
+    ),
+  );
+
   Widget _clinicManager(ClinicKind kind) {
+    if (kind != ClinicKind.obgyn && kind != ClinicKind.pediatrics) {
+      return _specialtyClinicManager(kind);
+    }
     final obgyn = kind == ClinicKind.obgyn;
     final accent = obgyn ? _obgynRose : _pediatricSky;
     final Widget addButton = obgyn
@@ -1692,8 +1812,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ] else ...[
           backButton,
           const SizedBox(height: 10),
-          const Text(
-            'عيادة الأطفال  ·  Pediatrics',
+          Text(
+            _serviceFor(HospService.pediatricsClinic).label(_isArabic),
             style: TextStyle(
               color: Color(0xFF172B4D),
               fontSize: 20,
@@ -1736,6 +1856,340 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       ],
     );
   }
+
+  Widget _specialtyClinicManager(ClinicKind kind) {
+    final service = _serviceForClinic(kind);
+    final type = _specialtyTypeFor(kind);
+    final accent = switch (type) {
+      SpecialtyClinicType.bariatricSurgery => const Color(0xFF7044B8),
+      SpecialtyClinicType.internalMedicine => const Color(0xFF147D72),
+      SpecialtyClinicType.nutrition => const Color(0xFF4A8B42),
+    };
+    final query = _specialtyPatientSearch.trim().toLowerCase();
+    final patients = [
+      for (final patient in _specialtyClinicPatients)
+        if (patient.type == type &&
+            (query.isEmpty ||
+                [
+                  patient.name,
+                  patient.phone,
+                  patient.complaint,
+                  patient.goal,
+                  patient.conditions.join(' '),
+                ].join(' ').toLowerCase().contains(query)))
+          patient,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              tooltip: tr('العودة إلى العيادات', 'Back to clinics'),
+              onPressed: () => setState(() => _openClinic = null),
+              icon: const Icon(Icons.arrow_back_rounded),
+              color: teal,
+            ),
+            Expanded(
+              child: Text(
+                _serviceFor(service).label(_isArabic),
+                style: const TextStyle(
+                  color: Color(0xFF172B4D),
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            Chip(
+              avatar: Icon(Icons.people_outline_rounded, color: accent),
+              label: Text(
+                '${_specialtyClinicPatients.where((p) => p.type == type).length}',
+              ),
+              side: BorderSide(color: accent.withValues(alpha: 0.18)),
+              backgroundColor: accent.withValues(alpha: 0.08),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [accent, Color.lerp(accent, Colors.black, 0.22)!],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Row(
+            children: [
+              Icon(service.icon, color: Colors.white, size: 34),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  _specialtyClinicSubtitle(type),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    height: 1.4,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: () => _showAddClinicPatient(kind),
+                icon: const Icon(Icons.person_add_alt_1_rounded),
+                label: Text(tr('مريض جديد', 'New patient')),
+                style: FilledButton.styleFrom(
+                  foregroundColor: accent,
+                  backgroundColor: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _specialtyPatientSearchController,
+          onChanged: (value) => setState(() => _specialtyPatientSearch = value),
+          decoration: InputDecoration(
+            hintText: tr(
+              'ابحث بالاسم أو الهاتف أو الشكوى',
+              'Search name, phone, or concern',
+            ),
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: _specialtyPatientSearch.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: tr('مسح البحث', 'Clear search'),
+                    onPressed: () {
+                      _specialtyPatientSearchController.clear();
+                      setState(() => _specialtyPatientSearch = '');
+                    },
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(15),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(15),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (patients.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFE5EAF0)),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  query.isEmpty ? service.icon : Icons.search_off_rounded,
+                  size: 42,
+                  color: accent,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  query.isEmpty
+                      ? tr('لا توجد سجلات بعد', 'No patient files yet')
+                      : tr('لا توجد نتائج مطابقة', 'No matching results'),
+                  style: const TextStyle(
+                    color: Color(0xFF26384A),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  query.isEmpty
+                      ? tr(
+                          'ابدأ بإنشاء ملف جديد لهذه العيادة.',
+                          'Create the first patient file for this clinic.',
+                        )
+                      : tr(
+                          'غيّر كلمات البحث وحاول مجدداً.',
+                          'Try another search.',
+                        ),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF718096)),
+                ),
+                if (query.isEmpty) ...[
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => _showAddClinicPatient(kind),
+                    icon: const Icon(Icons.add_rounded),
+                    label: Text(tr('إنشاء ملف مريض', 'Create patient file')),
+                    style: FilledButton.styleFrom(backgroundColor: accent),
+                  ),
+                ],
+              ],
+            ),
+          )
+        else
+          for (final patient in patients)
+            _specialtyPatientCard(patient, accent),
+      ],
+    );
+  }
+
+  String _specialtyClinicSubtitle(SpecialtyClinicType type) => switch (type) {
+    SpecialtyClinicType.bariatricSurgery => tr(
+      'متابعة منظمة للوزن والتاريخ الصحي والتقييم الجراحي',
+      'A structured view of weight history and bariatric assessment',
+    ),
+    SpecialtyClinicType.internalMedicine => tr(
+      'متابعة الشكوى والعلامات الحيوية والأمراض المزمنة',
+      'Track symptoms, vital signs, and chronic conditions',
+    ),
+    SpecialtyClinicType.nutrition => tr(
+      'ملف متكامل للعادات الغذائية والنشاط والأهداف',
+      'A focused record of food habits, activity, and goals',
+    ),
+  };
+
+  Widget _specialtyPatientCard(SpecialtyClinicPatient patient, Color accent) {
+    final serviceIcon = switch (patient.type) {
+      SpecialtyClinicType.bariatricSurgery =>
+        HospService.bariatricSurgeryClinic.icon,
+      SpecialtyClinicType.internalMedicine =>
+        HospService.internalMedicineClinic.icon,
+      SpecialtyClinicType.nutrition => HospService.nutritionClinic.icon,
+    };
+    final detailRows = <(String, String)>[
+      if (patient.phone.isNotEmpty) (tr('الهاتف', 'Phone'), patient.phone),
+      if (patient.birthDate != null)
+        (
+          tr('تاريخ الميلاد', 'Birth date'),
+          _formatClinicDate(patient.birthDate!),
+        ),
+      if (patient.sex.isNotEmpty)
+        (
+          tr('النوع', 'Sex'),
+          switch (patient.sex) {
+            'male' => tr('ذكر', 'Male'),
+            'female' => tr('أنثى', 'Female'),
+            _ => tr('غير محدد', 'Not recorded'),
+          },
+        ),
+      if (patient.complaint.isNotEmpty)
+        (tr('الشكوى / الهدف', 'Concern / goal'), patient.complaint),
+      if (patient.duration.isNotEmpty)
+        (tr('المدة', 'Duration'), patient.duration),
+      if (patient.weight.isNotEmpty)
+        (tr('الوزن', 'Weight'), '${patient.weight} kg'),
+      if (patient.height.isNotEmpty)
+        (tr('الطول', 'Height'), '${patient.height} cm'),
+      if (patient.waist.isNotEmpty)
+        (tr('محيط الخصر', 'Waist'), '${patient.waist} cm'),
+      if (patient.bloodPressure.isNotEmpty)
+        (tr('ضغط الدم', 'Blood pressure'), patient.bloodPressure),
+      if (patient.pulse.isNotEmpty)
+        (tr('النبض', 'Pulse'), '${patient.pulse} bpm'),
+      if (patient.temperature.isNotEmpty)
+        (tr('الحرارة', 'Temperature'), '${patient.temperature} °C'),
+      if (patient.oxygenSaturation.isNotEmpty)
+        (tr('الأكسجين', 'Oxygen saturation'), '${patient.oxygenSaturation}%'),
+      if (patient.bloodGlucose.isNotEmpty)
+        (tr('سكر الدم', 'Blood glucose'), patient.bloodGlucose),
+      if (patient.conditions.isNotEmpty)
+        (tr('حالات مصاحبة', 'Conditions'), patient.conditions.join('، ')),
+      if (patient.medicalHistory.isNotEmpty)
+        (tr('التاريخ المرضي', 'Medical history'), patient.medicalHistory),
+      if (patient.allergies.isNotEmpty)
+        (tr('الحساسية', 'Allergies'), patient.allergies),
+      if (patient.medications.isNotEmpty)
+        (tr('الأدوية الحالية', 'Current medicines'), patient.medications),
+      if (patient.previousWeightTreatments.isNotEmpty)
+        (
+          tr('محاولات سابقة', 'Previous attempts'),
+          patient.previousWeightTreatments,
+        ),
+      if (patient.dietHistory.isNotEmpty)
+        (tr('النمط الغذائي', 'Diet pattern'), patient.dietHistory),
+      if (patient.activity.isNotEmpty)
+        (tr('النشاط', 'Activity'), patient.activity),
+      if (patient.goal.isNotEmpty) (tr('الهدف', 'Goal'), patient.goal),
+      if (patient.assessment.isNotEmpty)
+        (tr('التقييم', 'Assessment'), patient.assessment),
+      if (patient.plan.isNotEmpty) (tr('الخطة', 'Plan'), patient.plan),
+      if (patient.followUpDate != null)
+        (tr('المتابعة', 'Follow-up'), _formatClinicDate(patient.followUpDate!)),
+    ];
+    final summary = switch (patient.type) {
+      SpecialtyClinicType.bariatricSurgery => [
+        if (patient.weight.isNotEmpty) '${patient.weight} kg',
+        if (patient.waist.isNotEmpty) '${patient.waist} cm',
+        ...patient.conditions.take(2),
+      ].join(' · '),
+      SpecialtyClinicType.internalMedicine => [
+        if (patient.complaint.isNotEmpty) patient.complaint,
+        if (patient.bloodPressure.isNotEmpty)
+          '${tr('ضغط', 'BP')} ${patient.bloodPressure}',
+        if (patient.temperature.isNotEmpty) '${patient.temperature} °C',
+      ].join(' · '),
+      SpecialtyClinicType.nutrition => [
+        if (patient.goal.isNotEmpty) patient.goal,
+        if (patient.weight.isNotEmpty) '${patient.weight} kg',
+        if (patient.activity.isNotEmpty) patient.activity,
+      ].join(' · '),
+    };
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      color: Colors.white,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: Color(0xFFE4EAF0)),
+      ),
+      child: ExpansionTile(
+        leading: CircleAvatar(
+          backgroundColor: accent.withValues(alpha: 0.12),
+          child: Icon(serviceIcon, color: accent),
+        ),
+        title: Text(
+          patient.name,
+          style: const TextStyle(
+            color: Color(0xFF26384A),
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        subtitle: Text(
+          summary.isEmpty
+              ? tr('اضغط لعرض تفاصيل الملف', 'Tap to view file details')
+              : summary,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        children: [
+          for (final (label, value) in detailRows)
+            ListTile(
+              dense: true,
+              title: Text(
+                label,
+                style: const TextStyle(color: Color(0xFF718096), fontSize: 12),
+              ),
+              subtitle: Text(value),
+            ),
+          if (detailRows.isEmpty)
+            ListTile(
+              dense: true,
+              title: Text(tr('لا توجد تفاصيل إضافية', 'No additional details')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _formatClinicDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
 
   Widget _obgynHeaderStat(String label, String value, IconData icon) {
     return Container(
@@ -1872,20 +2326,22 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'عيادة النساء والتوليد',
-                              style: TextStyle(
+                              _serviceFor(
+                                HospService.obgynClinic,
+                              ).label(_isArabic),
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 18,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
-                            SizedBox(height: 3),
-                            Text(
+                            const SizedBox(height: 3),
+                            const Text(
                               'OB/GYN • Women & Pregnancy Care',
                               textDirection: TextDirection.ltr,
                               style: TextStyle(
@@ -2277,6 +2733,20 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
 
   Widget _pediatricTile(PediatricPatient child) {
     final color = child.isBoy ? _pediatricSky : const Color(0xFFEC5B9A);
+    final vaccinationStatus = switch (child.vaccinationStatus) {
+      PediatricVaccinationStatus.unknown => tr(
+        'التطعيمات: غير محددة',
+        'Vaccines: not recorded',
+      ),
+      PediatricVaccinationStatus.upToDate => tr(
+        'التطعيمات: مكتملة',
+        'Vaccines: up to date',
+      ),
+      PediatricVaccinationStatus.needsReview => tr(
+        'التطعيمات: تحتاج مراجعة',
+        'Vaccines: needs review',
+      ),
+    };
     final age = child.age();
     final ageText = age == null
         ? ''
@@ -2330,8 +2800,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   [
                     if (child.weight.isNotEmpty) '${child.weight} kg',
                     if (child.height.isNotEmpty) '${child.height} cm',
-                    if (child.bmi case final bmi?)
-                      'BMI ${bmi.toStringAsFixed(1)}',
+                    if (child.headCircumference.isNotEmpty)
+                      '${tr('محيط الرأس', 'Head')}: ${child.headCircumference} cm',
+                    if (child.temperature.isNotEmpty) '${child.temperature} °C',
                     ...child.reasons,
                   ].join(' · '),
                   style: const TextStyle(
@@ -2340,6 +2811,36 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  vaccinationStatus,
+                  style: const TextStyle(
+                    color: Color(0xFF63788D),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (child.allergies.isNotEmpty ||
+                    child.currentMedications.isNotEmpty ||
+                    child.developmentNotes.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (child.allergies.isNotEmpty)
+                        '${tr('حساسية', 'Allergies')}: ${child.allergies}',
+                      if (child.currentMedications.isNotEmpty)
+                        '${tr('أدوية', 'Meds')}: ${child.currentMedications}',
+                      if (child.developmentNotes.isNotEmpty)
+                        '${tr('التطور', 'Development')}: ${child.developmentNotes}',
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF63788D),
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

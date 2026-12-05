@@ -269,6 +269,10 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
 
 String describeObgynPatientStorageError(Object error) {
   final message = '$error';
+  if (message.contains('father_blood_group') && message.contains('column')) {
+    return 'حقل فصيلة دم الأب غير جاهز. شغّل ملف '
+        'supabase/migrations/20261205_obgyn_father_blood_group.sql في Supabase ثم أعد المحاولة.';
+  }
   if (message.contains('obgyn_patient_delete')) {
     return 'تعذر حذف الملف. شغّل ملف '
         'supabase/migrations/20261202_obgyn_patient_delete.sql في Supabase ثم أعد المحاولة.';

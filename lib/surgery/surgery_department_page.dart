@@ -3,9 +3,9 @@ import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
 import 'package:hospmaster/surgery/pediatric_surgery_waiting_repository.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1240,7 +1240,8 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
             }
 
             Future<void> selectPatientImages() async {
-              final pickedImages = await ImagePicker().pickMultiImage(
+              final pickedImages = await pickPhotos(
+                dialogContext,
                 imageQuality: 85,
                 maxWidth: 2048,
                 maxHeight: 2048,
@@ -5298,7 +5299,8 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
   }
 
   Future<void> _addImages() async {
-    final picked = await ImagePicker().pickMultiImage(
+    final picked = await pickPhotos(
+      context,
       imageQuality: 85,
       maxWidth: 2048,
       maxHeight: 2048,

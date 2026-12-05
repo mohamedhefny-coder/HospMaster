@@ -420,10 +420,19 @@ class DoctorOrder {
 class PatientAttachment {
   final String path;
   final String name;
+  final DateTime? uploadedAt;
 
-  const PatientAttachment({required this.path, required this.name});
+  const PatientAttachment({
+    required this.path,
+    required this.name,
+    this.uploadedAt,
+  });
 
-  Map<String, dynamic> toJson() => {'path': path, 'name': name};
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'name': name,
+    'uploaded_at': _patientDateJson(uploadedAt),
+  };
 }
 
 /// A lab or imaging study with its typed result and any number of images.
@@ -445,6 +454,9 @@ class PatientTest {
           PatientAttachment(
             path: '${item['path']}',
             name: '${item['name'] ?? ''}',
+            uploadedAt: item['uploaded_at'] == null
+                ? null
+                : DateTime.tryParse('${item['uploaded_at']}'),
           ),
     ];
     // Studies saved before multi-image support keep their single image.

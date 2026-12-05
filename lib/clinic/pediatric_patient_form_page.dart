@@ -9,6 +9,8 @@ const _muted = Color(0xFF718096);
 const _tint = Color(0xFFF0F7FE);
 const _line = Color(0xFFCFE3F6);
 
+enum PediatricVaccinationStatus { unknown, upToDate, needsReview }
+
 class PediatricPatient {
   const PediatricPatient({
     required this.name,
@@ -26,8 +28,11 @@ class PediatricPatient {
     this.preterm = false,
     this.birthWeight = '',
     this.feeding = '',
-    this.vaccinated = true,
+    this.vaccinationStatus = PediatricVaccinationStatus.unknown,
     this.history = const [],
+    this.allergies = '',
+    this.currentMedications = '',
+    this.developmentNotes = '',
     this.notes = '',
   });
 
@@ -46,8 +51,11 @@ class PediatricPatient {
   final bool preterm;
   final String birthWeight;
   final String feeding;
-  final bool vaccinated;
+  final PediatricVaccinationStatus vaccinationStatus;
   final List<String> history;
+  final String allergies;
+  final String currentMedications;
+  final String developmentNotes;
   final String notes;
 
   /// Age as (years, months, days) calendar difference from [birthDate].
@@ -68,13 +76,6 @@ class PediatricPatient {
     }
     if (years < 0) return null;
     return (years, months, days);
-  }
-
-  double? get bmi {
-    final w = double.tryParse(weight);
-    final h = double.tryParse(height);
-    if (w == null || h == null || h <= 0) return null;
-    return w / ((h / 100) * (h / 100));
   }
 }
 
@@ -129,16 +130,20 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
   final _head = TextEditingController();
   final _temp = TextEditingController();
   final _birthWeight = TextEditingController();
+  final _allergies = TextEditingController();
+  final _medications = TextEditingController();
+  final _development = TextEditingController();
   final _notes = TextEditingController();
 
-  bool _isBoy = true;
+  bool? _isBoy;
   DateTime? _birthDate;
   final Set<int> _selectedReasons = {};
   final Set<int> _selectedHistory = {};
   bool _cSection = false;
   bool _preterm = false;
-  int _feedingIndex = 0;
-  bool _vaccinated = true;
+  int? _feedingIndex;
+  PediatricVaccinationStatus _vaccinationStatus =
+      PediatricVaccinationStatus.unknown;
 
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
@@ -163,6 +168,9 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       _head,
       _temp,
       _birthWeight,
+      _allergies,
+      _medications,
+      _development,
       _notes,
     ]) {
       c.dispose();
@@ -172,7 +180,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
 
   PediatricPatient _build() => PediatricPatient(
     name: _name.text.trim(),
-    isBoy: _isBoy,
+    isBoy: _isBoy ?? true,
     birthDate: _birthDate,
     guardian: _guardian.text.trim(),
     phone: _phone.text.trim(),
@@ -187,11 +195,14 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     birthType: _cSection ? 'C-section' : 'Normal',
     preterm: _preterm,
     birthWeight: _birthWeight.text.trim(),
-    feeding: _feeding[_feedingIndex].$3,
-    vaccinated: _vaccinated,
+    feeding: _feedingIndex == null ? '' : _feeding[_feedingIndex!].$3,
+    vaccinationStatus: _vaccinationStatus,
     history: [
       for (final i in _selectedHistory.toList()..sort()) _history[i].$2,
     ],
+    allergies: _allergies.text.trim(),
+    currentMedications: _medications.text.trim(),
+    developmentNotes: _development.text.trim(),
     notes: _notes.text.trim(),
   );
 
@@ -199,6 +210,12 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     if (!_formKey.currentState!.validate()) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(tr('أدخل اسم الطفل', "Enter the child's name"))),
+      );
+      return;
+    }
+    if (_isBoy == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('اختر جنس الطفل', "Select the child's sex"))),
       );
       return;
     }
@@ -238,9 +255,9 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
               ),
             ),
           ),
-          title: const Text(
-            'ملف طفل جديد  ·  New child',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          title: Text(
+            tr('ملف طفل جديد', 'New child file'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
         ),
         bottomNavigationBar: _saveBar(),
@@ -440,10 +457,42 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                       'Vaccines & medical history',
                     ),
                     [
-                      _switch(
-                        tr('التطعيمات مكتملة', 'Vaccinations up to date'),
-                        _vaccinated,
-                        (v) => setState(() => _vaccinated = v),
+                      _caption(tr('حالة التطعيمات', 'Vaccination status')),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _pill(
+                            tr('غير معروف', 'Not recorded'),
+                            selected:
+                                _vaccinationStatus ==
+                                PediatricVaccinationStatus.unknown,
+                            onTap: () => setState(
+                              () => _vaccinationStatus =
+                                  PediatricVaccinationStatus.unknown,
+                            ),
+                          ),
+                          _pill(
+                            tr('مكتملة', 'Up to date'),
+                            selected:
+                                _vaccinationStatus ==
+                                PediatricVaccinationStatus.upToDate,
+                            onTap: () => setState(
+                              () => _vaccinationStatus =
+                                  PediatricVaccinationStatus.upToDate,
+                            ),
+                          ),
+                          _pill(
+                            tr('تحتاج مراجعة', 'Needs review'),
+                            selected:
+                                _vaccinationStatus ==
+                                PediatricVaccinationStatus.needsReview,
+                            onTap: () => setState(
+                              () => _vaccinationStatus =
+                                  PediatricVaccinationStatus.needsReview,
+                            ),
+                          ),
+                        ],
                       ),
                       Wrap(
                         spacing: 8,
@@ -469,6 +518,42 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                       ),
                     ],
                   ),
+                  _section(
+                    Icons.health_and_safety_outlined,
+                    tr('السلامة والتطور', 'Safety & development'),
+                    [
+                      _field(
+                        _allergies,
+                        tr('الحساسية المعروفة', 'Known allergies'),
+                        Icons.warning_amber_rounded,
+                        lines: 2,
+                        fieldKey: const Key('pediatric-allergies'),
+                      ),
+                      _field(
+                        _medications,
+                        tr('الأدوية الحالية', 'Current medications'),
+                        Icons.medication_outlined,
+                        lines: 2,
+                        fieldKey: const Key('pediatric-medications'),
+                      ),
+                      _field(
+                        _development,
+                        tr(
+                          'التطور الحركي واللغوي',
+                          'Motor and language development',
+                        ),
+                        Icons.directions_run_rounded,
+                        lines: 2,
+                        fieldKey: const Key('pediatric-development'),
+                      ),
+                      _suggestionNote(
+                        tr(
+                          'اقتراح توثيقي: سجّل الحساسية والأدوية الحالية، وراجع حالة التطعيمات ومؤشرات النمو حسب العمر والجنس.',
+                          'Documentation tip: record allergies and current medicines, and review immunizations and growth using age- and sex-appropriate standards.',
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -486,7 +571,6 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       height: _height.text,
     );
     final age = preview.age();
-    final bmi = preview.bmi;
 
     String ageText() {
       if (age == null) return tr('العمر: —', 'Age: —');
@@ -584,10 +668,15 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                         runSpacing: 6,
                         children: [
                           _heroChip(Icons.cake_outlined, ageText()),
-                          if (bmi != null)
+                          if (_weight.text.trim().isNotEmpty)
                             _heroChip(
-                              Icons.speed_rounded,
-                              'BMI ${bmi.toStringAsFixed(1)}',
+                              Icons.monitor_weight_outlined,
+                              '${_weight.text.trim()} kg',
+                            ),
+                          if (_height.text.trim().isNotEmpty)
+                            _heroChip(
+                              Icons.height_rounded,
+                              '${_height.text.trim()} cm',
                             ),
                         ],
                       ),
@@ -711,8 +800,10 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     int lines = 1,
     bool decimal = false,
     bool required = false,
+    Key? fieldKey,
   }) {
     return TextFormField(
+      key: fieldKey,
       controller: controller,
       keyboardType: decimal
           ? const TextInputType.numberWithOptions(decimal: true)
@@ -737,6 +828,36 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       color: _muted,
       fontSize: 12,
       fontWeight: FontWeight.w700,
+    ),
+  );
+
+  Widget _suggestionNote(String text) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF8E8),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: const Color(0xFFFFE2A8)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(
+          Icons.lightbulb_outline_rounded,
+          color: Color(0xFFB77900),
+          size: 19,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(
+              color: Color(0xFF74520D),
+              fontSize: 12,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
     ),
   );
 

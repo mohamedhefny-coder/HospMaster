@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:hospmaster/auth/account_button.dart';
+import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'patient_follow_up_sheet_page.dart';
@@ -11,14 +12,14 @@ const Color _ink = Color(0xFF16324F);
 const Color _muted = Color(0xFF5B6B7B);
 const Color _line = Color(0xFFD9E1EA);
 const Color _canvas = Color(0xFFF4F7FC);
-const Color _complaintBackground = Color(0xFFFFF1F2);
-const Color _historyBackground = Color(0xFFF3F0FF);
-const Color _vitalsBackground = Color(0xFFEFF6FF);
-const Color _labsBackground = Color(0xFFECFDF5);
-const Color _imagingBackground = Color(0xFFECFEFF);
-const Color _operativeBackground = Color(0xFFFFF7E6);
+const Color _complaintBackground = Color(0xFFFFF0F1);
+const Color _historyBackground = Color(0xFFF2EEFF);
+const Color _vitalsBackground = Color(0xFFEDF5FF);
+const Color _labsBackground = Color(0xFFECF8F0);
+const Color _imagingBackground = Color(0xFFE8F7FA);
+const Color _operativeBackground = Color(0xFFFFF5DF);
 const Color _treatmentBackground = Color(0xFFFFF0F6);
-const Color _ordersBackground = Color(0xFFF0FDFA);
+const Color _ordersBackground = Color(0xFFECF8F4);
 
 /// Read-only profile that shows everything stored for a patient.
 class PatientProfilePage extends StatefulWidget {
@@ -193,47 +194,6 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
     }
   }
 
-  Future<void> _openAttachment(String title, String path) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final bytes = await _repository.downloadFile(path);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => Dialog(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: Text(title),
-                trailing: IconButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  icon: const Icon(Icons.close),
-                ),
-              ),
-              Flexible(
-                child: InteractiveViewer(
-                  child: Image.memory(
-                    bytes,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text('تعذر عرض الملف كصورة'),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('تعذر فتح المرفق: $error')),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final patient = _patient;
@@ -270,7 +230,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
               ),
             ),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
               children: [
                 _buildHeader(patient, accent),
                 _buildComplaint(patient, accent),
@@ -331,7 +291,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
     const fallbackAvatar = Icon(Icons.person, color: Colors.white, size: 36);
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
@@ -341,12 +301,12 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
           begin: AlignmentDirectional.topStart,
           end: AlignmentDirectional.bottomEnd,
         ),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(
             color: accent.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
+            blurRadius: 16,
+            offset: const Offset(0, 7),
           ),
         ],
       ),
@@ -425,9 +385,9 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
             ],
           ),
           if (hasBasicData) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             Container(height: 1, color: Colors.white.withValues(alpha: 0.24)),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             const Text(
               'البيانات الأساسية',
               style: TextStyle(
@@ -436,7 +396,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                 fontWeight: FontWeight.w800,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             LayoutBuilder(
               builder: (context, constraints) {
                 final cellWidth = (constraints.maxWidth - 8) / 2;
@@ -581,7 +541,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.14),
+        color: Colors.white.withValues(alpha: 0.18),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -816,7 +776,7 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                   Container(
                     width: double.infinity,
                     margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: const Color(0xFFF8FBFF),
                       borderRadius: BorderRadius.circular(14),
@@ -848,29 +808,9 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
                         ],
                         if (test.images.isNotEmpty) ...[
                           const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              for (var i = 0; i < test.images.length; i++)
-                                ActionChip(
-                                  avatar: const Icon(
-                                    Icons.image_outlined,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    test.images.length == 1
-                                        ? (test.images[i].name.isEmpty
-                                              ? 'عرض المرفق'
-                                              : test.images[i].name)
-                                        : 'صورة ${i + 1}',
-                                  ),
-                                  onPressed: () => _openAttachment(
-                                    test.name,
-                                    test.images[i].path,
-                                  ),
-                                ),
-                            ],
+                          _PatientAttachmentGallery(
+                            attachments: test.images,
+                            repository: _repository,
                           ),
                         ],
                       ],
@@ -1036,6 +976,117 @@ class _PatientProfilePageState extends State<PatientProfilePage> {
   }
 }
 
+class _PatientAttachmentGallery extends StatefulWidget {
+  const _PatientAttachmentGallery({
+    required this.attachments,
+    required this.repository,
+  });
+
+  final List<PatientAttachment> attachments;
+  final SurgeryPatientRepository repository;
+
+  @override
+  State<_PatientAttachmentGallery> createState() =>
+      _PatientAttachmentGalleryState();
+}
+
+class _PatientAttachmentGalleryState extends State<_PatientAttachmentGallery> {
+  late List<Future<Uint8List>> _imageFutures;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadImages();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PatientAttachmentGallery oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachments != widget.attachments ||
+        oldWidget.repository != widget.repository) {
+      _loadImages();
+    }
+  }
+
+  void _loadImages() {
+    _imageFutures = [
+      for (final attachment in widget.attachments)
+        widget.repository.downloadFile(attachment.path),
+    ];
+  }
+
+  Future<void> _openGallery(int index) async {
+    await showPhotoGalleryViewer(
+      context,
+      images: _imageFutures,
+      initialIndex: index,
+    );
+  }
+
+  Widget _imageTile(int index) {
+    final attachment = widget.attachments[index];
+    return SizedBox(
+      width: 96,
+      child: Column(
+        children: [
+          SizedBox(
+            height: 92,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Material(
+                color: _canvas,
+                child: FutureBuilder<Uint8List>(
+                  future: _imageFutures[index],
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return const Center(
+                        child: Text(
+                          'تعذر تحميل الصورة',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 10, color: _muted),
+                        ),
+                      );
+                    }
+                    final bytes = snapshot.data;
+                    if (bytes == null) {
+                      return const Center(
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      );
+                    }
+                    return InkWell(
+                      onTap: () => _openGallery(index),
+                      child: Image.memory(bytes, fit: BoxFit.contain),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            attachment.uploadedAt == null
+                ? 'تاريخ غير محدد'
+                : formatPatientDate(attachment.uploadedAt!),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _muted, fontSize: 10),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 10,
+    runSpacing: 10,
+    children: [
+      for (var index = 0; index < widget.attachments.length; index++)
+        _imageTile(index),
+    ],
+  );
+}
+
 class _SectionCard extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -1059,17 +1110,17 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(top: compact ? 10 : 14),
-      padding: EdgeInsets.all(compact ? 12 : 16),
+      margin: EdgeInsets.only(top: compact ? 8 : 10),
+      padding: EdgeInsets.all(compact ? 10 : 14),
       decoration: BoxDecoration(
         color: backgroundColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: accent.withValues(alpha: 0.08)),
-        boxShadow: const [
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: accent.withValues(alpha: 0.14)),
+        boxShadow: [
           BoxShadow(
-            color: Color(0x0D0D2742),
-            blurRadius: 18,
-            offset: Offset(0, 8),
+            color: accent.withValues(alpha: 0.045),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -1078,7 +1129,7 @@ class _SectionCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              width: 4,
+              width: 3,
               decoration: BoxDecoration(
                 color: accent,
                 borderRadius: BorderRadius.circular(8),
@@ -1099,14 +1150,14 @@ class _SectionCard extends StatelessWidget {
                         ),
                         child: Icon(icon, size: 20, color: accent),
                       ),
-                      SizedBox(width: compact ? 8 : 10),
+                      SizedBox(width: compact ? 7 : 9),
                       Expanded(
                         child: Text(
                           title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 16,
+                            fontSize: 15,
                             fontWeight: FontWeight.w800,
                             color: _ink,
                           ),
@@ -1115,7 +1166,7 @@ class _SectionCard extends StatelessWidget {
                       ?trailing,
                     ],
                   ),
-                  SizedBox(height: compact ? 10 : 14),
+                  SizedBox(height: compact ? 8 : 10),
                   child,
                 ],
               ),
