@@ -30,7 +30,7 @@ class OfflineSyncBanner extends StatelessWidget {
                   Expanded(
                     child: Text(
                       hasError
-                          ? 'هناك بيانات محفوظة على هذا الجهاز ولم تتم مزامنتها. تحقق من الاتصال أو صلاحية الحساب.'
+                          ? 'هناك بيانات محفوظة على هذا الجهاز ولم تتم مزامنتها. تحقق من الاتصال أو صلاحية الحساب.${syncState.errorMessage == null ? '' : '\n${syncState.errorMessage}'}'
                           : 'تم حفظ البيانات على هذا الجهاز، وستتم مزامنتها عند عودة الاتصال.',
                       textDirection: TextDirection.rtl,
                       style: const TextStyle(fontSize: 12),
@@ -42,7 +42,6 @@ class OfflineSyncBanner extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   IconButton(
-                    tooltip: 'إعادة المزامنة',
                     onPressed: OfflineSyncStore.instance.syncPending,
                     icon: const Icon(Icons.refresh_rounded, size: 18),
                     visualDensity: VisualDensity.compact,

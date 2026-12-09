@@ -32,6 +32,7 @@ class OfflineSyncStore with WidgetsBindingObserver {
   bool _isSyncing = false;
   bool _initialized = false;
   bool _hasSyncError = false;
+  String? _lastSyncError;
   int _sequence = 0;
   StreamSubscription<AuthState>? _authSubscription;
   final Map<String, (String, DateTime)> _recentWorkspaceChecks = {};
@@ -516,6 +517,7 @@ class OfflineSyncStore with WidgetsBindingObserver {
             }
             if (workspaces[service] != operation['workspace_id']) {
               _hasSyncError = true;
+              _lastSyncError = 'workspace mismatch';
               continue;
             }
           }
@@ -523,6 +525,9 @@ class OfflineSyncStore with WidgetsBindingObserver {
           await _box.delete(operation['id']);
         } catch (error) {
           _hasSyncError = true;
+          _lastSyncError = error is PostgrestException
+              ? '${error.code ?? ''} ${error.message}'.trim()
+              : error.toString();
           break;
         }
       }
@@ -619,6 +624,7 @@ class OfflineSyncStore with WidgetsBindingObserver {
     state.value = OfflineSyncState(
       pendingCount: pendingCount,
       hasError: _hasSyncError,
+      errorMessage: _hasSyncError ? _lastSyncError : null,
     );
   }
 
@@ -659,8 +665,13 @@ class OfflineSyncStore with WidgetsBindingObserver {
 }
 
 class OfflineSyncState {
-  const OfflineSyncState({this.pendingCount = 0, this.hasError = false});
+  const OfflineSyncState({
+    this.pendingCount = 0,
+    this.hasError = false,
+    this.errorMessage,
+  });
 
   final int pendingCount;
   final bool hasError;
+  final String? errorMessage;
 }
