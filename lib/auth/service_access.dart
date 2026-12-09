@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// A service a subscriber can request. [key] matches `service_access.service`.
@@ -138,6 +139,30 @@ class HospService {
     englishName: 'Nutrition Clinic',
     icon: Icons.restaurant_menu_outlined,
   );
+  static const plasticSurgeryClinic = HospService._(
+    key: 'plastic_surgery_clinic',
+    arabicName: 'عيادة جراحة التجميل',
+    englishName: 'Plastic Surgery Clinic',
+    icon: Icons.face_retouching_natural_outlined,
+  );
+  static const cardiovascularClinic = HospService._(
+    key: 'cardiovascular_clinic',
+    arabicName: 'عيادة القلب والأوعية الدموية',
+    englishName: 'Cardiovascular Clinic',
+    icon: Icons.favorite_border_rounded,
+  );
+  static const dermatologyClinic = HospService._(
+    key: 'dermatology_clinic',
+    arabicName: 'عيادة الجلدية',
+    englishName: 'Dermatology Clinic',
+    icon: Icons.spa_outlined,
+  );
+  static const neurosurgeryClinic = HospService._(
+    key: 'neurosurgery_clinic',
+    arabicName: 'عيادة جراحة المخ والأعصاب',
+    englishName: 'Neurosurgery Clinic',
+    icon: Icons.psychology_outlined,
+  );
   static const otherWaitingLists = HospService._(
     key: 'other_waiting_lists',
     arabicName: 'قوائم انتظار الأقسام الأخرى',
@@ -163,6 +188,10 @@ class HospService {
     bariatricSurgeryClinic,
     internalMedicineClinic,
     nutritionClinic,
+    plasticSurgeryClinic,
+    cardiovascularClinic,
+    dermatologyClinic,
+    neurosurgeryClinic,
     otherWaitingLists,
   ];
 
@@ -521,14 +550,140 @@ class ServiceAccessRepository {
 
   Future<ServiceAccess> loadMine() async {
     final user = _user;
-    final services = await listServices();
-    final entries = await _select(services);
+    try {
+      final services = await listServices();
+      final entries = await _select(services);
+      final access = ServiceAccess.forUser(
+        entries,
+        isAdmin: user?.appMetadata['role'] == 'admin',
+        userId: user?.id,
+        email: user?.email,
+        availableServices: services,
+      );
+      if (user != null) {
+        for (final entry in entries) {
+          final service = entry.service;
+          final workspaceId = entry.workspaceId;
+          if (entry.status == AccessStatus.approved &&
+              service != null &&
+              workspaceId != null) {
+            await OfflineSyncStore.instance.cacheWorkspaceId(
+              client: _client,
+              service: service.key,
+              workspaceId: workspaceId,
+            );
+          }
+        }
+        await OfflineSyncStore.instance.putJsonValue(
+          client: _client,
+          key: 'service_access',
+          value: _accessCache(entries, services, user),
+        );
+      }
+      return access;
+    } catch (error) {
+      if (!OfflineSyncStore.isNetworkError(error)) rethrow;
+      final cache = OfflineSyncStore.instance.getJsonValue(
+        client: _client,
+        key: 'service_access',
+      );
+      if (cache == null || user == null) rethrow;
+      return _accessFromCache(cache, user);
+    }
+  }
+
+  Map<String, dynamic> _accessCache(
+    List<ServiceAccessEntry> entries,
+    List<HospService> services,
+    User user,
+  ) => {
+    'user_id': user.id,
+    'email': user.email,
+    'is_admin': user.appMetadata['role'] == 'admin',
+    'cached_at': DateTime.now().toUtc().toIso8601String(),
+    'services': [
+      for (final service in services)
+        {
+          'key': service.key,
+          'department_key': service.departmentKey,
+          'name': service.label(true),
+        },
+    ],
+    'entries': [
+      for (final entry in entries)
+        if ((entry.userId == user.id) ||
+            entry.email == (user.email ?? '').toLowerCase())
+          {
+            'id': entry.id,
+            'user_id': entry.userId,
+            'email': entry.email,
+            'service': entry.service?.key,
+            'status': entry.status.name,
+            'workspace_id': entry.workspaceId,
+            'workspace_code': entry.workspaceCode,
+            'workspace_name': entry.workspaceName,
+          },
+    ],
+  };
+
+  ServiceAccess _accessFromCache(Map<String, dynamic> cache, User user) {
+    if (cache['user_id'] != user.id) {
+      throw StateError('Cached service access belongs to another account.');
+    }
+    final cachedAt = DateTime.tryParse(cache['cached_at'] as String? ?? '');
+    if (cachedAt == null ||
+        DateTime.now().toUtc().difference(cachedAt) > const Duration(days: 7)) {
+      throw StateError(
+        'Cached service access has expired; connect to refresh it.',
+      );
+    }
+    final services = [
+      for (final value in (cache['services'] as List? ?? const []))
+        if (value is Map) _serviceFromCache(Map<String, dynamic>.from(value)),
+    ];
+    final entries = [
+      for (final value in (cache['entries'] as List? ?? const []))
+        if (value is Map)
+          _entryFromCache(Map<String, dynamic>.from(value), services),
+    ];
     return ServiceAccess.forUser(
       entries,
-      isAdmin: user?.appMetadata['role'] == 'admin',
-      userId: user?.id,
-      email: user?.email,
+      isAdmin: cache['is_admin'] == true,
+      userId: user.id,
+      email: user.email,
       availableServices: services,
+    );
+  }
+
+  HospService _serviceFromCache(Map<String, dynamic> value) {
+    final key = value['key'] as String;
+    final departmentKey = value['department_key'] as String?;
+    if (key.startsWith('surgery_department_') && departmentKey != null) {
+      return HospService.customDepartment(
+        id: departmentKey,
+        name: value['name'] as String? ?? key,
+      );
+    }
+    return HospService.fromKey(key) ??
+        (throw StateError('Unknown cached service "$key".'));
+  }
+
+  ServiceAccessEntry _entryFromCache(
+    Map<String, dynamic> value,
+    List<HospService> services,
+  ) {
+    final serviceKey = value['service'] as String?;
+    return ServiceAccessEntry(
+      id: value['id'] as String,
+      userId: value['user_id'] as String?,
+      email: value['email'] as String? ?? '',
+      service: serviceKey == null
+          ? null
+          : HospService.fromKey(serviceKey, additionalServices: services),
+      status: AccessStatus.fromKey(value['status'] as String? ?? ''),
+      workspaceId: value['workspace_id'] as String?,
+      workspaceCode: value['workspace_code'] as String?,
+      workspaceName: value['workspace_name'] as String?,
     );
   }
 
@@ -638,13 +793,27 @@ class ServiceAccessRepository {
   }
 
   Future<String> currentWorkspaceId(String service) async {
-    final result = await _client.rpc(
-      'current_workspace_id',
-      params: {'p_service': service},
-    );
-    if (result is! String || result.isEmpty) {
-      throw StateError('No workspace is available for service $service.');
+    try {
+      final result = await _client
+          .rpc('current_workspace_id', params: {'p_service': service})
+          .timeout(const Duration(seconds: 45));
+      if (result is! String || result.isEmpty) {
+        throw StateError('No workspace is available for service $service.');
+      }
+      await OfflineSyncStore.instance.cacheWorkspaceId(
+        client: _client,
+        service: service,
+        workspaceId: result,
+      );
+      return result;
+    } catch (error) {
+      if (!OfflineSyncStore.isNetworkError(error)) rethrow;
+      final cached = await OfflineSyncStore.instance.readWorkspaceId(
+        client: _client,
+        service: service,
+      );
+      if (cached != null) return cached;
+      rethrow;
     }
-    return result;
   }
 }

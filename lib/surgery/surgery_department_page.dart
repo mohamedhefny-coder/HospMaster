@@ -2112,10 +2112,10 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
         SnackBar(
           content: Text(
             isEditing
-                ? 'تم تحديث بيانات المريض'
+                ? 'تم حفظ التعديل؛ حالة المزامنة موضحة أعلى الشاشة'
                 : widget.isDemo
                 ? 'تمت الإضافة تجريبياً (تُحذف عند الخروج)'
-                : 'تم حفظ المريض في Supabase',
+                : 'تم حفظ المريض؛ حالة المزامنة موضحة أعلى الشاشة',
           ),
         ),
       );

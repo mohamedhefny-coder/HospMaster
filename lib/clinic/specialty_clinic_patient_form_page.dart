@@ -1,13 +1,77 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hospmaster/clinic/complaint_analyzer.dart';
 
-enum SpecialtyClinicType { bariatricSurgery, internalMedicine, nutrition }
+enum SpecialtyClinicType {
+  bariatricSurgery,
+  internalMedicine,
+  nutrition,
+  plasticSurgery,
+  cardiovascular,
+  dermatology,
+  neurosurgery,
+}
+
+class PlasticSurgeryPhotoComparison {
+  const PlasticSurgeryPhotoComparison({
+    required this.id,
+    required this.createdAt,
+    this.beforeImagePath,
+    this.afterImagePath,
+  });
+
+  final String id;
+  final DateTime createdAt;
+  final String? beforeImagePath;
+  final String? afterImagePath;
+
+  factory PlasticSurgeryPhotoComparison.fromJson(Map<String, dynamic> json) =>
+      PlasticSurgeryPhotoComparison(
+        id: json['id']?.toString() ?? '',
+        createdAt:
+            DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        beforeImagePath: json['before_image_path'] as String?,
+        afterImagePath: json['after_image_path'] as String?,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'created_at': createdAt.toIso8601String(),
+    'before_image_path': beforeImagePath,
+    'after_image_path': afterImagePath,
+  };
+
+  PlasticSurgeryPhotoComparison copyWith({
+    String? beforeImagePath,
+    String? afterImagePath,
+    bool clearBeforeImage = false,
+    bool clearAfterImage = false,
+  }) => PlasticSurgeryPhotoComparison(
+    id: id,
+    createdAt: createdAt,
+    beforeImagePath: clearBeforeImage
+        ? null
+        : beforeImagePath ?? this.beforeImagePath,
+    afterImagePath: clearAfterImage
+        ? null
+        : afterImagePath ?? this.afterImagePath,
+  );
+}
 
 class SpecialtyClinicPatient {
   const SpecialtyClinicPatient({
     required this.type,
     required this.name,
+    this.id,
+    this.createdAt,
     this.phone = '',
+    this.age = '',
+    this.ageYears = '',
+    this.ageMonths = '',
+    this.ageDays = '',
+    this.whatsapp = '',
+    this.address = '',
     this.birthDate,
     this.sex = '',
     this.complaint = '',
@@ -15,13 +79,18 @@ class SpecialtyClinicPatient {
     this.weight = '',
     this.height = '',
     this.waist = '',
+    this.hipCircumference = '',
     this.bloodPressure = '',
     this.pulse = '',
     this.temperature = '',
     this.oxygenSaturation = '',
     this.bloodGlucose = '',
     this.conditions = const [],
+    this.medicalHistoryFlags = const [],
     this.medicalHistory = '',
+    this.previousSurgeries = '',
+    this.anesthesiaHistory = '',
+    this.smokingStatus = '',
     this.allergies = '',
     this.medications = '',
     this.previousWeightTreatments = '',
@@ -31,11 +100,20 @@ class SpecialtyClinicPatient {
     this.assessment = '',
     this.plan = '',
     this.followUpDate,
+    this.photoComparisons = const [],
   });
 
+  final String? id;
+  final DateTime? createdAt;
   final SpecialtyClinicType type;
   final String name;
   final String phone;
+  final String age;
+  final String ageYears;
+  final String ageMonths;
+  final String ageDays;
+  final String whatsapp;
+  final String address;
   final DateTime? birthDate;
   final String sex;
   final String complaint;
@@ -43,13 +121,18 @@ class SpecialtyClinicPatient {
   final String weight;
   final String height;
   final String waist;
+  final String hipCircumference;
   final String bloodPressure;
   final String pulse;
   final String temperature;
   final String oxygenSaturation;
   final String bloodGlucose;
   final List<String> conditions;
+  final List<String> medicalHistoryFlags;
   final String medicalHistory;
+  final String previousSurgeries;
+  final String anesthesiaHistory;
+  final String smokingStatus;
   final String allergies;
   final String medications;
   final String previousWeightTreatments;
@@ -59,6 +142,152 @@ class SpecialtyClinicPatient {
   final String assessment;
   final String plan;
   final DateTime? followUpDate;
+  final List<PlasticSurgeryPhotoComparison> photoComparisons;
+
+  double? get bmi => calculateBmi(weight: weight, height: height);
+
+  String get formattedAge {
+    final parts = [
+      if (ageYears.isNotEmpty) '$ageYears Years',
+      if (ageMonths.isNotEmpty) '$ageMonths Months',
+      if (ageDays.isNotEmpty) '$ageDays Days',
+    ];
+    if (parts.isNotEmpty) return parts.join(', ');
+    if (age.isEmpty) return '';
+    return RegExp(r'[A-Za-z]').hasMatch(age) ? age : '$age Years';
+  }
+
+  static double? calculateBmi({
+    required String weight,
+    required String height,
+  }) {
+    final weightValue = double.tryParse(weight.trim());
+    final heightValue = double.tryParse(height.trim());
+    if (weightValue == null ||
+        heightValue == null ||
+        weightValue <= 0 ||
+        heightValue <= 0) {
+      return null;
+    }
+    final heightInMeters = heightValue / 100;
+    final value = weightValue / (heightInMeters * heightInMeters);
+    return value.isFinite ? value : null;
+  }
+
+  factory SpecialtyClinicPatient.fromJson(Map<String, dynamic> row) {
+    final details = row['details'] is Map
+        ? Map<String, dynamic>.from(row['details'] as Map)
+        : row;
+    final service = row['service'] as String?;
+    final type = switch (service) {
+      'bariatric_surgery_clinic' => SpecialtyClinicType.bariatricSurgery,
+      'internal_medicine_clinic' => SpecialtyClinicType.internalMedicine,
+      'nutrition_clinic' => SpecialtyClinicType.nutrition,
+      'plastic_surgery_clinic' => SpecialtyClinicType.plasticSurgery,
+      'cardiovascular_clinic' => SpecialtyClinicType.cardiovascular,
+      'dermatology_clinic' => SpecialtyClinicType.dermatology,
+      'neurosurgery_clinic' => SpecialtyClinicType.neurosurgery,
+      _ => throw FormatException('Unknown specialty clinic service: $service'),
+    };
+    return SpecialtyClinicPatient(
+      id: row['id']?.toString(),
+      createdAt: DateTime.tryParse(row['created_at']?.toString() ?? ''),
+      type: type,
+      name: row['patient_name'] as String? ?? details['name'] as String? ?? '',
+      phone: details['phone'] as String? ?? '',
+      age: details['age'] as String? ?? '',
+      ageYears: details['age_years'] as String? ?? '',
+      ageMonths: details['age_months'] as String? ?? '',
+      ageDays: details['age_days'] as String? ?? '',
+      whatsapp: details['whatsapp'] as String? ?? '',
+      address: details['address'] as String? ?? '',
+      birthDate: DateTime.tryParse(details['birth_date']?.toString() ?? ''),
+      sex: details['sex'] as String? ?? '',
+      complaint: details['complaint'] as String? ?? '',
+      duration: details['duration'] as String? ?? '',
+      weight: details['weight'] as String? ?? '',
+      height: details['height'] as String? ?? '',
+      waist: details['waist'] as String? ?? '',
+      hipCircumference: details['hip_circumference'] as String? ?? '',
+      bloodPressure: details['blood_pressure'] as String? ?? '',
+      pulse: details['pulse'] as String? ?? '',
+      temperature: details['temperature'] as String? ?? '',
+      oxygenSaturation: details['oxygen_saturation'] as String? ?? '',
+      bloodGlucose: details['blood_glucose'] as String? ?? '',
+      conditions: (details['conditions'] as List? ?? const [])
+          .whereType<String>()
+          .toList(),
+      medicalHistoryFlags:
+          (details['medical_history_flags'] as List? ?? const [])
+              .whereType<String>()
+              .toList(),
+      medicalHistory: details['medical_history'] as String? ?? '',
+      previousSurgeries: details['previous_surgeries'] as String? ?? '',
+      anesthesiaHistory: details['anesthesia_history'] as String? ?? '',
+      smokingStatus: details['smoking_status'] as String? ?? '',
+      allergies: details['allergies'] as String? ?? '',
+      medications: details['medications'] as String? ?? '',
+      previousWeightTreatments:
+          details['previous_weight_treatments'] as String? ?? '',
+      dietHistory: details['diet_history'] as String? ?? '',
+      activity: details['activity'] as String? ?? '',
+      goal: details['goal'] as String? ?? '',
+      assessment: details['assessment'] as String? ?? '',
+      plan: details['plan'] as String? ?? '',
+      followUpDate: DateTime.tryParse(
+        details['follow_up_date']?.toString() ?? '',
+      ),
+      photoComparisons: (details['photo_comparisons'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (comparison) => PlasticSurgeryPhotoComparison.fromJson(
+              Map<String, dynamic>.from(comparison),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'phone': phone,
+    'age': age,
+    'age_years': ageYears,
+    'age_months': ageMonths,
+    'age_days': ageDays,
+    'whatsapp': whatsapp,
+    'address': address,
+    'birth_date': birthDate?.toIso8601String(),
+    'sex': sex,
+    'complaint': complaint,
+    'duration': duration,
+    'weight': weight,
+    'height': height,
+    'waist': waist,
+    'hip_circumference': hipCircumference,
+    'blood_pressure': bloodPressure,
+    'pulse': pulse,
+    'temperature': temperature,
+    'oxygen_saturation': oxygenSaturation,
+    'blood_glucose': bloodGlucose,
+    'conditions': conditions,
+    'medical_history_flags': medicalHistoryFlags,
+    'medical_history': medicalHistory,
+    'previous_surgeries': previousSurgeries,
+    'anesthesia_history': anesthesiaHistory,
+    'smoking_status': smokingStatus,
+    'allergies': allergies,
+    'medications': medications,
+    'previous_weight_treatments': previousWeightTreatments,
+    'diet_history': dietHistory,
+    'activity': activity,
+    'goal': goal,
+    'assessment': assessment,
+    'plan': plan,
+    'follow_up_date': followUpDate?.toIso8601String(),
+    'photo_comparisons': [
+      for (final comparison in photoComparisons) comparison.toJson(),
+    ],
+  };
 }
 
 class SpecialtyClinicPatientFormPage extends StatefulWidget {
@@ -104,22 +333,76 @@ class _SpecialtyClinicPatientFormPageState
       ('اضطراب الغدة الدرقية', 'Thyroid condition'),
       ('حمل / رضاعة', 'Pregnancy / breastfeeding'),
     ],
+    SpecialtyClinicType.plasticSurgery: [
+      ('ندبات', 'Scarring'),
+      ('حروق', 'Burns'),
+      ('جروح مزمنة', 'Chronic wounds'),
+      ('تشوهات خلقية', 'Congenital differences'),
+      ('ترهل الجلد', 'Skin laxity'),
+      ('تاريخ عمليات سابقة', 'Previous procedures'),
+    ],
+    SpecialtyClinicType.cardiovascular: [
+      ('ارتفاع ضغط الدم', 'Hypertension'),
+      ('مرض الشرايين التاجية', 'Coronary artery disease'),
+      ('قصور القلب', 'Heart failure'),
+      ('اضطراب ضربات القلب', 'Arrhythmia'),
+      ('مرض الشرايين الطرفية', 'Peripheral artery disease'),
+      ('جلطات سابقة', 'Previous blood clots'),
+    ],
+    SpecialtyClinicType.dermatology: [
+      ('إكزيما', 'Eczema'),
+      ('صدفية', 'Psoriasis'),
+      ('حب الشباب', 'Acne'),
+      ('حساسية جلدية', 'Skin allergy'),
+      ('عدوى فطرية', 'Fungal infection'),
+      ('تساقط الشعر', 'Hair loss'),
+    ],
+    SpecialtyClinicType.neurosurgery: [
+      ('صداع مزمن', 'Chronic headache'),
+      ('آلام الظهر', 'Back pain'),
+      ('تشنجات', 'Seizures'),
+      ('ضعف الأطراف', 'Limb weakness'),
+      ('تنميل أو اضطراب الإحساس', 'Numbness or sensory changes'),
+      ('إصابة سابقة', 'Previous injury'),
+    ],
   };
+
+  static const _plasticMedicalHistoryFlags = <(String, String)>[
+    ('السكري', 'Diabetes'),
+    ('ارتفاع ضغط الدم', 'Hypertension'),
+    ('أمراض القلب أو الأوعية', 'Heart or vascular disease'),
+    ('اضطراب نزف أو تجلط', 'Bleeding or clotting disorder'),
+    ('استخدام مميعات الدم', 'Blood thinner use'),
+    ('مشكلة سابقة مع التخدير', 'Previous anesthesia complication'),
+    ('ضعف التئام الجروح أو ندبات بارزة', 'Poor wound healing or raised scars'),
+    (
+      'مرض مناعي أو علاج مثبط للمناعة',
+      'Immune disorder or immunosuppressive treatment',
+    ),
+  ];
 
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _ageYears = TextEditingController();
+  final _ageMonths = TextEditingController();
+  final _ageDays = TextEditingController();
+  final _whatsapp = TextEditingController();
+  final _address = TextEditingController();
   final _complaint = TextEditingController();
   final _duration = TextEditingController();
   final _weight = TextEditingController();
   final _height = TextEditingController();
   final _waist = TextEditingController();
+  final _hipCircumference = TextEditingController();
   final _bloodPressure = TextEditingController();
   final _pulse = TextEditingController();
   final _temperature = TextEditingController();
   final _oxygenSaturation = TextEditingController();
   final _bloodGlucose = TextEditingController();
   final _medicalHistory = TextEditingController();
+  final _previousSurgeries = TextEditingController();
+  final _anesthesiaHistory = TextEditingController();
   final _allergies = TextEditingController();
   final _medications = TextEditingController();
   final _previousWeightTreatments = TextEditingController();
@@ -130,9 +413,13 @@ class _SpecialtyClinicPatientFormPageState
   final _plan = TextEditingController();
 
   final Set<int> _selectedConditions = {};
+  final Set<int> _selectedMedicalHistoryFlags = {};
   DateTime? _birthDate;
   DateTime? _followUpDate;
   String? _sex;
+  String? _smokingStatus;
+  String? _ageError;
+  bool _ageExpanded = false;
 
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
@@ -152,6 +439,22 @@ class _SpecialtyClinicPatientFormPageState
           'عيادة التغذية',
           'Nutrition Clinic',
         ),
+        SpecialtyClinicType.plasticSurgery => tr(
+          'عيادة جراحة التجميل',
+          'Plastic Surgery Clinic',
+        ),
+        SpecialtyClinicType.cardiovascular => tr(
+          'عيادة القلب والأوعية الدموية',
+          'Cardiovascular Clinic',
+        ),
+        SpecialtyClinicType.dermatology => tr(
+          'عيادة الجلدية',
+          'Dermatology Clinic',
+        ),
+        SpecialtyClinicType.neurosurgery => tr(
+          'عيادة جراحة المخ والأعصاب',
+          'Neurosurgery Clinic',
+        ),
       };
 
   String get _subtitle => switch (widget.type) {
@@ -166,6 +469,22 @@ class _SpecialtyClinicPatientFormPageState
     SpecialtyClinicType.nutrition => tr(
       'العادات الغذائية والنشاط والأهداف',
       'Dietary pattern, activity, and patient goals',
+    ),
+    SpecialtyClinicType.plasticSurgery => tr(
+      'تقييم الحالة والتاريخ الجراحي وخطة الرعاية',
+      'Patient assessment, surgical history, and care plan',
+    ),
+    SpecialtyClinicType.cardiovascular => tr(
+      'الشكوى القلبية والعلامات الحيوية والتاريخ المرضي',
+      'Cardiovascular concerns, vital signs, and medical history',
+    ),
+    SpecialtyClinicType.dermatology => tr(
+      'الشكوى الجلدية والحساسية والتاريخ المرضي',
+      'Skin concerns, allergies, and medical history',
+    ),
+    SpecialtyClinicType.neurosurgery => tr(
+      'الأعراض العصبية والتاريخ المرضي والعلامات الحيوية',
+      'Neurological concerns, medical history, and vital signs',
     ),
   };
 
@@ -182,24 +501,53 @@ class _SpecialtyClinicPatientFormPageState
       'تذكير توثيقي: دوّن نمط الوجبات والنشاط والهدف المتفق عليه، واجعل الخطة فردية بالتعاون مع اختصاصي التغذية.',
       'Documentation tip: record meal patterns, activity, and agreed goals; tailor the plan with a nutrition professional.',
     ),
+    SpecialtyClinicType.plasticSurgery => tr(
+      'تذكير توثيقي: راجع الأمراض والأدوية والحساسية ومشكلات التخدير والتئام الجروح. الاختيارات تسجل إفادة المريض ولا تُعد تشخيصًا.',
+      'Documentation tip: review conditions, medicines, allergies, anesthesia issues, and wound healing. Selections record patient-reported history and are not diagnoses.',
+    ),
+    SpecialtyClinicType.cardiovascular => tr(
+      'تذكير توثيقي: سجّل العلامات الحيوية والأدوية والحساسية والأعراض التحذيرية، وصعّد الحالات العاجلة للتقييم المناسب.',
+      'Documentation tip: record vital signs, medicines, allergies, and warning symptoms; escalate urgent cases for appropriate assessment.',
+    ),
+    SpecialtyClinicType.dermatology => tr(
+      'تذكير توثيقي: وثّق بداية الأعراض ومواقعها والعلاجات السابقة والحساسيات المعروفة.',
+      'Documentation tip: document symptom onset and location, prior treatments, and known allergies.',
+    ),
+    SpecialtyClinicType.neurosurgery => tr(
+      'تذكير توثيقي: وثّق بداية الأعراض وتطورها والتاريخ العصبي والعلامات الحيوية، وصعّد الحالات العاجلة.',
+      'Documentation tip: document symptom onset and progression, neurological history, and vital signs; escalate urgent cases.',
+    ),
   };
 
   Color get _accent => switch (widget.type) {
     SpecialtyClinicType.bariatricSurgery => const Color(0xFF7044B8),
     SpecialtyClinicType.internalMedicine => const Color(0xFF147D72),
     SpecialtyClinicType.nutrition => const Color(0xFF4A8B42),
+    SpecialtyClinicType.plasticSurgery => const Color(0xFFB05D8C),
+    SpecialtyClinicType.cardiovascular => const Color(0xFFD94B58),
+    SpecialtyClinicType.dermatology => const Color(0xFF588C78),
+    SpecialtyClinicType.neurosurgery => const Color(0xFF6574B8),
   };
 
   Color get _accentDark => switch (widget.type) {
     SpecialtyClinicType.bariatricSurgery => const Color(0xFF4E2C87),
     SpecialtyClinicType.internalMedicine => const Color(0xFF075C56),
     SpecialtyClinicType.nutrition => const Color(0xFF326D32),
+    SpecialtyClinicType.plasticSurgery => const Color(0xFF713858),
+    SpecialtyClinicType.cardiovascular => const Color(0xFF8F2639),
+    SpecialtyClinicType.dermatology => const Color(0xFF315D50),
+    SpecialtyClinicType.neurosurgery => const Color(0xFF3B477C),
   };
 
   IconData get _icon => switch (widget.type) {
     SpecialtyClinicType.bariatricSurgery => Icons.monitor_weight_outlined,
     SpecialtyClinicType.internalMedicine => Icons.medical_services_outlined,
     SpecialtyClinicType.nutrition => Icons.restaurant_menu_outlined,
+    SpecialtyClinicType.plasticSurgery =>
+      Icons.face_retouching_natural_outlined,
+    SpecialtyClinicType.cardiovascular => Icons.favorite_border_rounded,
+    SpecialtyClinicType.dermatology => Icons.spa_outlined,
+    SpecialtyClinicType.neurosurgery => Icons.psychology_outlined,
   };
 
   List<(String, String)> get _conditionOptions => _conditions[widget.type]!;
@@ -209,17 +557,25 @@ class _SpecialtyClinicPatientFormPageState
     for (final controller in [
       _name,
       _phone,
+      _ageYears,
+      _ageMonths,
+      _ageDays,
+      _whatsapp,
+      _address,
       _complaint,
       _duration,
       _weight,
       _height,
       _waist,
+      _hipCircumference,
       _bloodPressure,
       _pulse,
       _temperature,
       _oxygenSaturation,
       _bloodGlucose,
       _medicalHistory,
+      _previousSurgeries,
+      _anesthesiaHistory,
       _allergies,
       _medications,
       _previousWeightTreatments,
@@ -238,6 +594,12 @@ class _SpecialtyClinicPatientFormPageState
     type: widget.type,
     name: _name.text.trim(),
     phone: _phone.text.trim(),
+    age: _ageDescription,
+    ageYears: _ageYears.text.trim(),
+    ageMonths: _ageMonths.text.trim(),
+    ageDays: _ageDays.text.trim(),
+    whatsapp: _whatsapp.text.trim(),
+    address: _address.text.trim(),
     birthDate: _birthDate,
     sex: _sex ?? '',
     complaint: _complaint.text.trim(),
@@ -245,6 +607,7 @@ class _SpecialtyClinicPatientFormPageState
     weight: _weight.text.trim(),
     height: _height.text.trim(),
     waist: _waist.text.trim(),
+    hipCircumference: _hipCircumference.text.trim(),
     bloodPressure: _bloodPressure.text.trim(),
     pulse: _pulse.text.trim(),
     temperature: _temperature.text.trim(),
@@ -254,7 +617,14 @@ class _SpecialtyClinicPatientFormPageState
       for (final index in _selectedConditions.toList()..sort())
         _conditionOptions[index].$2,
     ],
+    medicalHistoryFlags: [
+      for (final index in _selectedMedicalHistoryFlags.toList()..sort())
+        _plasticMedicalHistoryFlags[index].$2,
+    ],
     medicalHistory: _medicalHistory.text.trim(),
+    previousSurgeries: _previousSurgeries.text.trim(),
+    anesthesiaHistory: _anesthesiaHistory.text.trim(),
+    smokingStatus: _smokingStatus ?? '',
     allergies: _allergies.text.trim(),
     medications: _medications.text.trim(),
     previousWeightTreatments: _previousWeightTreatments.text.trim(),
@@ -268,8 +638,150 @@ class _SpecialtyClinicPatientFormPageState
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
+    if (widget.type == SpecialtyClinicType.plasticSurgery &&
+        _ageYears.text.trim().isEmpty &&
+        _ageMonths.text.trim().isEmpty &&
+        _ageDays.text.trim().isEmpty) {
+      setState(() {
+        _ageExpanded = true;
+        _ageError = tr('أدخل العمر', 'Enter the age');
+      });
+      return;
+    }
     Navigator.of(context).pop(_buildPatient());
   }
+
+  String get _ageDescription => [
+    if (_ageYears.text.trim().isNotEmpty) '${_ageYears.text.trim()} Years',
+    if (_ageMonths.text.trim().isNotEmpty) '${_ageMonths.text.trim()} Months',
+    if (_ageDays.text.trim().isNotEmpty) '${_ageDays.text.trim()} Days',
+  ].join(', ');
+
+  Widget _ageInput() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const Key('plastic-age-toggle'),
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() {
+            _ageExpanded = !_ageExpanded;
+            _ageError = null;
+          }),
+          child: InputDecorator(
+            decoration: InputDecoration(
+              labelText: 'Age',
+              prefixIcon: Icon(Icons.cake_outlined, color: _accent),
+              suffixIcon: Icon(
+                _ageExpanded
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
+                color: _accent,
+              ),
+              filled: true,
+              fillColor: const Color(0xFFF7F9FC),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 13,
+                vertical: 13,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Color(0xFFE1E7EE)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Color(0xFFE1E7EE)),
+              ),
+            ),
+            child: Text(
+              _ageDescription.isEmpty ? 'Tap to enter age' : _ageDescription,
+              style: TextStyle(
+                color: _ageDescription.isEmpty
+                    ? const Color(0xFF718096)
+                    : const Color(0xFF26384A),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
+      AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeInOut,
+        child: _ageExpanded
+            ? Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _ageUnitField(
+                        _ageYears,
+                        'Years',
+                        const Key('plastic-age-years'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _ageUnitField(
+                        _ageMonths,
+                        'Months',
+                        const Key('plastic-age-months'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _ageUnitField(
+                        _ageDays,
+                        'Days',
+                        const Key('plastic-age-days'),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
+      if (_ageError != null)
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12, top: 5),
+          child: Text(
+            _ageError!,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.error,
+              fontSize: 12,
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Widget _ageUnitField(
+    TextEditingController controller,
+    String label,
+    Key key,
+  ) => TextFormField(
+    key: key,
+    controller: controller,
+    keyboardType: TextInputType.number,
+    textAlign: TextAlign.center,
+    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+    onChanged: (_) => setState(() => _ageError = null),
+    decoration: InputDecoration(
+      labelText: label,
+      filled: true,
+      fillColor: const Color(0xFFF7F9FC),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFFE1E7EE)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFFE1E7EE)),
+      ),
+    ),
+  );
 
   Future<void> _pickDate({required bool followUp}) async {
     final today = DateTime.now();
@@ -314,7 +826,12 @@ class _SpecialtyClinicPatientFormPageState
           ),
         ),
       ),
-      bottomNavigationBar: _saveBar(),
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: _saveBar(),
+      ),
       body: Form(
         key: _formKey,
         child: Center(
@@ -329,69 +846,106 @@ class _SpecialtyClinicPatientFormPageState
                   Icons.person_outline_rounded,
                   tr('بيانات المريض', 'Patient details'),
                   [
-                    _field(
-                      _name,
-                      tr('اسم المريض', 'Patient name'),
-                      Icons.badge_outlined,
-                      required: true,
-                      fieldKey: const Key('specialty-patient-name'),
-                    ),
-                    _field(
-                      _phone,
-                      tr('رقم الهاتف', 'Phone number'),
-                      Icons.phone_outlined,
-                      keyboard: TextInputType.phone,
-                    ),
-                    _dateTile(
-                      label: tr(
-                        'تاريخ الميلاد (اختياري)',
-                        'Date of birth (optional)',
+                    if (widget.type == SpecialtyClinicType.plasticSurgery) ...[
+                      _field(
+                        _name,
+                        tr('اسم المريض', 'Patient name'),
+                        Icons.badge_outlined,
+                        required: true,
+                        fieldKey: const Key('specialty-patient-name'),
                       ),
-                      value: _birthDate,
-                      onTap: () => _pickDate(followUp: false),
-                      icon: Icons.cake_outlined,
-                    ),
-                    _caption(tr('النوع (اختياري)', 'Sex (optional)')),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _pill(
-                          tr('ذكر', 'Male'),
-                          selected: _sex == 'male',
-                          onTap: () => setState(() => _sex = 'male'),
+                      _ageInput(),
+                      _pair(
+                        _field(
+                          _phone,
+                          tr('رقم الهاتف', 'Phone number'),
+                          Icons.phone_outlined,
+                          keyboard: TextInputType.phone,
+                          fieldKey: const Key('plastic-phone'),
                         ),
-                        _pill(
-                          tr('أنثى', 'Female'),
-                          selected: _sex == 'female',
-                          onTap: () => setState(() => _sex = 'female'),
+                        _field(
+                          _whatsapp,
+                          tr('رقم واتساب', 'WhatsApp number'),
+                          Icons.chat_outlined,
+                          keyboard: TextInputType.phone,
+                          fieldKey: const Key('plastic-whatsapp'),
                         ),
-                        _pill(
-                          tr('غير محدد', 'Not recorded'),
-                          selected: _sex == 'unknown',
-                          onTap: () => setState(() => _sex = 'unknown'),
+                      ),
+                      _field(
+                        _address,
+                        tr('العنوان', 'Address'),
+                        Icons.location_on_outlined,
+                        lines: 2,
+                        fieldKey: const Key('plastic-address'),
+                      ),
+                    ] else ...[
+                      _field(
+                        _name,
+                        tr('اسم المريض', 'Patient name'),
+                        Icons.badge_outlined,
+                        required: true,
+                        fieldKey: const Key('specialty-patient-name'),
+                      ),
+                      _field(
+                        _phone,
+                        tr('رقم الهاتف', 'Phone number'),
+                        Icons.phone_outlined,
+                        keyboard: TextInputType.phone,
+                      ),
+                      _dateTile(
+                        label: tr(
+                          'تاريخ الميلاد (اختياري)',
+                          'Date of birth (optional)',
                         ),
-                      ],
-                    ),
+                        value: _birthDate,
+                        onTap: () => _pickDate(followUp: false),
+                        icon: Icons.cake_outlined,
+                      ),
+                      _caption(tr('النوع (اختياري)', 'Sex (optional)')),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _pill(
+                            tr('ذكر', 'Male'),
+                            selected: _sex == 'male',
+                            onTap: () => setState(() => _sex = 'male'),
+                          ),
+                          _pill(
+                            tr('أنثى', 'Female'),
+                            selected: _sex == 'female',
+                            onTap: () => setState(() => _sex = 'female'),
+                          ),
+                          _pill(
+                            tr('غير محدد', 'Not recorded'),
+                            selected: _sex == 'unknown',
+                            onTap: () => setState(() => _sex = 'unknown'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
-                _section(
-                  Icons.chat_bubble_outline_rounded,
-                  tr('سبب الزيارة', 'Visit concern'),
-                  [
-                    _field(
-                      _complaint,
-                      tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
-                      Icons.notes_rounded,
-                      lines: 2,
-                    ),
-                    _field(
-                      _duration,
-                      tr('المدة / بداية المشكلة', 'Duration / onset'),
-                      Icons.schedule_rounded,
-                    ),
-                  ],
-                ),
+                if (widget.type != SpecialtyClinicType.plasticSurgery)
+                  _section(
+                    Icons.chat_bubble_outline_rounded,
+                    tr('سبب الزيارة', 'Visit concern'),
+                    [
+                      _pair(
+                        _field(
+                          _complaint,
+                          tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
+                          Icons.notes_rounded,
+                          lines: 2,
+                        ),
+                        _field(
+                          _duration,
+                          tr('المدة / بداية المشكلة', 'Duration / onset'),
+                          Icons.schedule_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
                 _section(
                   Icons.monitor_heart_outlined,
                   tr(
@@ -399,8 +953,51 @@ class _SpecialtyClinicPatientFormPageState
                     'Measurements & vital signs',
                   ),
                   _measurementFields(),
+                  key: widget.type == SpecialtyClinicType.plasticSurgery
+                      ? const Key('plastic-measurements-section')
+                      : null,
                 ),
+                if (widget.type == SpecialtyClinicType.plasticSurgery)
+                  _section(
+                    Icons.chat_bubble_outline_rounded,
+                    tr('سبب الزيارة', 'Visit concern'),
+                    [
+                      _pair(
+                        _field(
+                          _complaint,
+                          tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
+                          Icons.notes_rounded,
+                          lines: 2,
+                          fieldKey: const Key('plastic-complaint'),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        _field(
+                          _duration,
+                          tr('المدة / بداية المشكلة', 'Duration / onset'),
+                          Icons.schedule_rounded,
+                          fieldKey: const Key('plastic-complaint-duration'),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      _complaintAnalysisCard(),
+                    ],
+                    key: const Key('plastic-concern-section'),
+                  ),
                 _section(_icon, _historySectionTitle, _historyFields()),
+                if (widget.type == SpecialtyClinicType.plasticSurgery)
+                  _section(
+                    Icons.photo_library_outlined,
+                    tr('معرض الصور قبل وبعد', 'Before & after photos'),
+                    [
+                      Text(
+                        tr(
+                          'بعد الضغط على حفظ ملف المريض ستفتح صفحة الملف مباشرة وفيها معرض الصور لإضافة صور قبل وبعد.',
+                          'After saving, the patient file opens with the photo gallery so you can add before and after photos.',
+                        ),
+                        style: const TextStyle(height: 1.5),
+                      ),
+                    ],
+                  ),
                 _section(
                   Icons.fact_check_outlined,
                   tr('تقييم الطبيب والخطة', 'Clinician assessment & plan'),
@@ -450,6 +1047,22 @@ class _SpecialtyClinicPatientFormPageState
       'التاريخ الغذائي ونمط الحياة',
       'Diet history & lifestyle',
     ),
+    SpecialtyClinicType.plasticSurgery => tr(
+      'التاريخ الصحي والجراحي',
+      'Medical & surgical history',
+    ),
+    SpecialtyClinicType.cardiovascular => tr(
+      'التاريخ القلبي والأمراض المصاحبة',
+      'Cardiovascular history & comorbidities',
+    ),
+    SpecialtyClinicType.dermatology => tr(
+      'التاريخ الجلدي والحالات المصاحبة',
+      'Dermatologic history & related conditions',
+    ),
+    SpecialtyClinicType.neurosurgery => tr(
+      'التاريخ العصبي والحالات المصاحبة',
+      'Neurological history & related conditions',
+    ),
   };
 
   String get _planLabel => switch (widget.type) {
@@ -462,6 +1075,13 @@ class _SpecialtyClinicPatientFormPageState
       'الخطة الغذائية المتفق عليها',
       'Agreed nutrition plan',
     ),
+    SpecialtyClinicType.plasticSurgery => tr(
+      'الخطة / الإحالات المطلوبة',
+      'Plan / referrals',
+    ),
+    SpecialtyClinicType.cardiovascular => tr('الخطة العلاجية', 'Care plan'),
+    SpecialtyClinicType.dermatology => tr('الخطة العلاجية', 'Care plan'),
+    SpecialtyClinicType.neurosurgery => tr('الخطة العلاجية', 'Care plan'),
   };
 
   Widget _hero() => Container(
@@ -552,7 +1172,78 @@ class _SpecialtyClinicPatientFormPageState
         ),
       ),
     ],
-    SpecialtyClinicType.internalMedicine => [
+    SpecialtyClinicType.plasticSurgery => [
+      _pair(
+        _field(
+          _weight,
+          tr('الوزن (كجم)', 'Weight (kg)'),
+          Icons.monitor_weight_outlined,
+          decimal: true,
+          fieldKey: const Key('plastic-weight'),
+          onChanged: (_) => setState(() {}),
+        ),
+        _field(
+          _height,
+          tr('الطول (سم)', 'Height (cm)'),
+          Icons.height_rounded,
+          decimal: true,
+          fieldKey: const Key('plastic-height'),
+          onChanged: (_) => setState(() {}),
+        ),
+      ),
+      _bmiCard(),
+      _pair(
+        _field(
+          _waist,
+          tr('محيط الخصر (سم)', 'Waist circumference (cm)'),
+          Icons.straighten_rounded,
+          decimal: true,
+          fieldKey: const Key('plastic-waist'),
+        ),
+        _field(
+          _hipCircumference,
+          tr('محيط الحوض (سم)', 'Hip circumference (cm)'),
+          Icons.straighten_rounded,
+          decimal: true,
+          fieldKey: const Key('plastic-hip-circumference'),
+        ),
+      ),
+      _pair(
+        _field(
+          _bloodPressure,
+          tr('ضغط الدم (مم زئبق)', 'Blood pressure (mmHg)'),
+          Icons.favorite_border_rounded,
+          keyboard: TextInputType.text,
+          fieldKey: const Key('plastic-blood-pressure'),
+        ),
+        _field(
+          _pulse,
+          tr('النبض (نبضة/دقيقة)', 'Pulse (bpm)'),
+          Icons.monitor_heart_outlined,
+          decimal: true,
+          fieldKey: const Key('plastic-pulse'),
+        ),
+      ),
+      _pair(
+        _field(
+          _temperature,
+          tr('الحرارة (°م)', 'Temperature (°C)'),
+          Icons.thermostat_outlined,
+          decimal: true,
+          fieldKey: const Key('plastic-temperature'),
+        ),
+        _field(
+          _oxygenSaturation,
+          tr('تشبع الأكسجين (%)', 'Oxygen saturation (%)'),
+          Icons.air_rounded,
+          decimal: true,
+          fieldKey: const Key('plastic-oxygen-saturation'),
+        ),
+      ),
+    ],
+    SpecialtyClinicType.internalMedicine ||
+    SpecialtyClinicType.cardiovascular ||
+    SpecialtyClinicType.neurosurgery => [
       _pair(
         _field(
           _bloodPressure,
@@ -596,7 +1287,7 @@ class _SpecialtyClinicPatientFormPageState
         ),
       ),
     ],
-    SpecialtyClinicType.nutrition => [
+    SpecialtyClinicType.nutrition || SpecialtyClinicType.dermatology => [
       _pair(
         _field(
           _weight,
@@ -620,19 +1311,97 @@ class _SpecialtyClinicPatientFormPageState
     ],
   };
 
+  Widget _bmiCard() {
+    final bmi = SpecialtyClinicPatient.calculateBmi(
+      weight: _weight.text,
+      height: _height.text,
+    );
+    return Container(
+      key: const Key('plastic-bmi-card'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _accent.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _accent.withValues(alpha: 0.22)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final label = Text(
+            tr('مؤشر كتلة الجسم (BMI)', 'Body mass index (BMI)'),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          );
+          final value = Text(
+            bmi == null
+                ? tr('أدخل الوزن والطول', 'Enter weight and height')
+                : bmi.toStringAsFixed(1),
+            key: const Key('plastic-bmi-value'),
+            style: TextStyle(
+              color: _accentDark,
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+            ),
+          );
+          if (constraints.maxWidth < 320) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.calculate_outlined, color: _accent),
+                    const SizedBox(width: 10),
+                    Expanded(child: label),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 34),
+                  child: value,
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Icon(Icons.calculate_outlined, color: _accent),
+              const SizedBox(width: 10),
+              Expanded(child: label),
+              value,
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   List<Widget> _historyFields() => [
     _caption(switch (widget.type) {
       SpecialtyClinicType.bariatricSurgery => tr(
         'الأمراض أو العوامل المصاحبة',
         'Comorbidities / relevant factors',
       ),
+      SpecialtyClinicType.plasticSurgery => tr(
+        'مشكلات أو حالات سابقة مرتبطة بالتدخل',
+        'Previous or current concerns relevant to treatment',
+      ),
       SpecialtyClinicType.internalMedicine => tr(
         'أمراض مزمنة معروفة',
         'Known chronic conditions',
       ),
+      SpecialtyClinicType.cardiovascular => tr(
+        'أمراض القلب والأوعية وعوامل الخطورة',
+        'Cardiovascular conditions and risk factors',
+      ),
+      SpecialtyClinicType.neurosurgery => tr(
+        'الحالات العصبية المصاحبة',
+        'Relevant neurological conditions',
+      ),
       SpecialtyClinicType.nutrition => tr(
         'حالات تؤثر على الخطة الغذائية',
         'Conditions relevant to nutrition care',
+      ),
+      SpecialtyClinicType.dermatology => tr(
+        'الحالات الجلدية المصاحبة',
+        'Relevant dermatologic conditions',
       ),
     }),
     Wrap(
@@ -651,6 +1420,81 @@ class _SpecialtyClinicPatientFormPageState
           ),
       ],
     ),
+    if (widget.type == SpecialtyClinicType.plasticSurgery) ...[
+      _caption(
+        tr(
+          'حالات صحية مهمة قبل التدخل (حدد ما ذكره المريض)',
+          'Important preoperative history (select patient-reported items)',
+        ),
+      ),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (
+            var index = 0;
+            index < _plasticMedicalHistoryFlags.length;
+            index++
+          )
+            _pill(
+              tr(
+                _plasticMedicalHistoryFlags[index].$1,
+                _plasticMedicalHistoryFlags[index].$2,
+              ),
+              selected: _selectedMedicalHistoryFlags.contains(index),
+              onTap: () => setState(
+                () => _selectedMedicalHistoryFlags.contains(index)
+                    ? _selectedMedicalHistoryFlags.remove(index)
+                    : _selectedMedicalHistoryFlags.add(index),
+              ),
+            ),
+        ],
+      ),
+      _caption(tr('حالة التدخين', 'Smoking status')),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final (value, ar, en) in const [
+            ('never', 'لا يدخن', 'Never'),
+            ('current', 'مدخن حاليًا', 'Current'),
+            ('former', 'مدخن سابقًا', 'Former'),
+            ('unknown', 'غير معروف', 'Unknown'),
+          ])
+            _pill(
+              tr(ar, en),
+              selected: _smokingStatus == value,
+              onTap: () => setState(() => _smokingStatus = value),
+            ),
+        ],
+      ),
+      _pair(
+        _field(
+          _previousSurgeries,
+          tr('العمليات السابقة وتواريخها', 'Previous surgeries and dates'),
+          Icons.history_rounded,
+          lines: 2,
+          fieldKey: const Key('plastic-previous-surgeries'),
+        ),
+        _field(
+          _anesthesiaHistory,
+          tr('تجارب أو مشكلات التخدير السابقة', 'Previous anesthesia history'),
+          Icons.vaccines_outlined,
+          lines: 2,
+          fieldKey: const Key('plastic-anesthesia-history'),
+        ),
+      ),
+      _field(
+        _medicalHistory,
+        tr(
+          'أمراض أو معلومات صحية أخرى',
+          'Other medical conditions or health details',
+        ),
+        Icons.notes_rounded,
+        lines: 3,
+        fieldKey: const Key('plastic-medical-history-notes'),
+      ),
+    ],
     if (widget.type == SpecialtyClinicType.bariatricSurgery)
       _field(
         _previousWeightTreatments,
@@ -679,7 +1523,10 @@ class _SpecialtyClinicPatientFormPageState
         Icons.directions_run_rounded,
       ),
     ],
-    if (widget.type == SpecialtyClinicType.internalMedicine)
+    if (widget.type == SpecialtyClinicType.internalMedicine ||
+        widget.type == SpecialtyClinicType.cardiovascular ||
+        widget.type == SpecialtyClinicType.dermatology ||
+        widget.type == SpecialtyClinicType.neurosurgery)
       _field(
         _medicalHistory,
         tr('تفاصيل التاريخ المرضي', 'Medical history details'),
@@ -706,7 +1553,9 @@ class _SpecialtyClinicPatientFormPageState
 
   Widget _pair(Widget first, Widget second) => LayoutBuilder(
     builder: (context, constraints) {
-      if (constraints.maxWidth < 520) {
+      final singleColumnWidth =
+          widget.type == SpecialtyClinicType.plasticSurgery ? 280 : 520;
+      if (constraints.maxWidth < singleColumnWidth) {
         return Column(children: [first, const SizedBox(height: 10), second]);
       }
       return Row(
@@ -720,13 +1569,19 @@ class _SpecialtyClinicPatientFormPageState
     },
   );
 
-  Widget _section(IconData icon, String title, List<Widget> children) {
+  Widget _section(
+    IconData icon,
+    String title,
+    List<Widget> children, {
+    Key? key,
+  }) {
     final spaced = <Widget>[];
     for (final child in children) {
       if (spaced.isNotEmpty) spaced.add(const SizedBox(height: 12));
       spaced.add(child);
     }
     return Container(
+      key: key,
       margin: const EdgeInsets.only(bottom: 15),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -777,6 +1632,7 @@ class _SpecialtyClinicPatientFormPageState
     bool decimal = false,
     bool required = false,
     Key? fieldKey,
+    ValueChanged<String>? onChanged,
   }) => TextFormField(
     key: fieldKey,
     controller: controller,
@@ -785,6 +1641,7 @@ class _SpecialtyClinicPatientFormPageState
         : keyboard,
     minLines: lines,
     maxLines: lines,
+    onChanged: onChanged,
     inputFormatters: decimal
         ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
         : null,
@@ -893,6 +1750,116 @@ class _SpecialtyClinicPatientFormPageState
       ),
     ),
   );
+
+  Widget _complaintAnalysisCard() {
+    final complaint = _complaint.text.trim();
+    final analysis = analyzeClinicComplaint(
+      complaint: complaint,
+      duration: _duration.text,
+    );
+    final signalLabels = [
+      for (final signal in analysis.signals)
+        switch (signal) {
+          ComplaintSignal.pain => tr('ألم', 'Pain'),
+          ComplaintSignal.swelling => tr('تورم', 'Swelling'),
+          ComplaintSignal.bleeding => tr('نزيف', 'Bleeding'),
+          ComplaintSignal.redness => tr('احمرار', 'Redness'),
+          ComplaintSignal.itching => tr('حكة', 'Itching'),
+          ComplaintSignal.numbness => tr('تنميل', 'Numbness'),
+          ComplaintSignal.discharge => tr('إفرازات', 'Discharge'),
+          ComplaintSignal.woundOrScarChange => tr(
+            'جرح أو تغير بالندبة',
+            'Wound or scar change',
+          ),
+        },
+    ];
+    final missingLabels = [
+      for (final detail in analysis.missingDetails)
+        switch (detail) {
+          ComplaintDetail.location => tr('المكان', 'Location'),
+          ComplaintDetail.onset => tr(
+            'وقت البداية والمدة',
+            'Onset and duration',
+          ),
+          ComplaintDetail.severity => tr('الشدة', 'Severity'),
+          ComplaintDetail.progression => tr('التطور مع الوقت', 'Progression'),
+        },
+    ];
+    return Container(
+      key: const Key('plastic-complaint-analysis'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _accent.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: _accent.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome_outlined, color: _accent, size: 19),
+              const SizedBox(width: 8),
+              Text(
+                tr('تحليل منظم للشكوى', 'Smart complaint review'),
+                style: const TextStyle(
+                  color: Color(0xFF3B3440),
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (complaint.isEmpty)
+            Text(
+              tr(
+                'أدخل وصف الشكوى لاقتراح عناصر توثيق قد تكون ناقصة.',
+                'Enter the complaint to highlight documentation details that may be missing.',
+              ),
+              style: const TextStyle(color: Color(0xFF667085), fontSize: 12),
+            )
+          else ...[
+            Text(
+              signalLabels.isEmpty
+                  ? tr(
+                      'لم تُلتقط كلمات أعراض محددة؛ راجع وصف المريض.',
+                      'No symptom keywords were recognized; review the patient’s wording.',
+                    )
+                  : '${tr('إشارات مذكورة', 'Terms found')}: ${signalLabels.join('، ')}',
+              style: const TextStyle(
+                color: Color(0xFF4A5D70),
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+            if (missingLabels.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                '${tr('قد يفيد استكمال', 'Consider documenting')}: ${missingLabels.join('، ')}',
+                style: const TextStyle(
+                  color: Color(0xFF4A5D70),
+                  fontSize: 12,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ],
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              'مساعد للتوثيق فقط، ولا يقدم تشخيصًا أو قرارًا علاجيًا.',
+              'Documentation aid only; it does not provide a diagnosis or treatment decision.',
+            ),
+            style: TextStyle(
+              color: _accentDark,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _tipCard() => Container(
     padding: const EdgeInsets.all(12),

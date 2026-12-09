@@ -1,7 +1,7 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'department_schedule.dart';
@@ -67,56 +67,76 @@ class SurgeryPatientRepository {
   static const Duration _requestTimeout = Duration(seconds: 45);
 
   Future<List<PatientRecord>> fetchPatients(String department) async {
-    final response = await _client
-        .from(_tableName)
-        .select()
-        .eq('department', department)
-        .order('created_at', ascending: false)
-        .timeout(_requestTimeout);
+    final service = HospService.serviceKeyForDepartment(department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      fetchRemote: () async {
+        final response = await _client
+            .from(_tableName)
+            .select()
+            .eq('department', department)
+            .order('created_at', ascending: false)
+            .timeout(_requestTimeout);
+        return (response as List<dynamic>)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
 
-    return (response as List<dynamic>)
-        .map(
-          (row) =>
-              PatientRecord.fromJson(Map<String, dynamic>.from(row as Map)),
-        )
-        .toList(growable: false);
+    return rows
+        .map((row) => PatientRecord.fromJson(row))
+        .where((patient) => patient.department == department)
+        .toList(growable: false)
+      ..sort((left, right) {
+        final leftDate = left.createdAt ?? DateTime(0);
+        final rightDate = right.createdAt ?? DateTime(0);
+        return rightDate.compareTo(leftDate);
+      });
   }
 
   /// Inserts the patient, or updates it when it already has an id.
   Future<PatientRecord> savePatient(PatientRecord patient) async {
-    final id = patient.id;
-    final payload = patient.toJson();
-
-    final response = id == null
-        ? await _client
-              .from(_tableName)
-              .insert(payload)
-              .select()
-              .single()
-              .timeout(_requestTimeout)
-        : await _client
-              .from(_tableName)
-              .update({
-                ...payload,
-                'updated_at': DateTime.now().toUtc().toIso8601String(),
-              })
-              .eq('id', id)
-              .select()
-              .single()
-              .timeout(_requestTimeout);
-
-    return PatientRecord.fromJson(Map<String, dynamic>.from(response));
+    final service = HospService.serviceKeyForDepartment(patient.department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final now = DateTime.now().toUtc().toIso8601String();
+    final saved = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      row: {
+        ...patient.toJson(),
+        if (patient.id != null) 'id': patient.id,
+        'created_at': patient.createdAt?.toUtc().toIso8601String() ?? now,
+        'updated_at': now,
+      },
+    );
+    return PatientRecord.fromJson(saved);
   }
 
   Future<void> deletePatient(PatientRecord patient) async {
     final id = patient.id;
     if (id == null) return;
 
-    await _client
-        .from(_tableName)
-        .delete()
-        .eq('id', id)
-        .timeout(_requestTimeout);
+    final service = HospService.serviceKeyForDepartment(patient.department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      id: id,
+    );
     await removeFiles(patient.filePaths);
   }
 
@@ -146,69 +166,94 @@ class SurgeryPatientRepository {
     final path =
         'workspaces/$workspaceId/patients/$safeDepartment/${DateTime.now().microsecondsSinceEpoch}_$safeName';
 
-    await _client.storage
-        .from(_bucketName)
-        .uploadBinary(
-          path,
-          bytes,
-          fileOptions: FileOptions(contentType: contentType, upsert: false),
-        )
-        .timeout(_requestTimeout);
-    return path;
+    return OfflineSyncStore.instance.uploadFile(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      bucket: _bucketName,
+      path: path,
+      bytes: bytes,
+      contentType: contentType,
+    );
   }
 
-  Future<Uint8List> downloadFile(String path) {
-    return _client.storage
-        .from(_bucketName)
-        .download(path)
-        .timeout(_requestTimeout);
-  }
+  Future<Uint8List> downloadFile(String path) => OfflineSyncStore.instance
+      .downloadFile(client: _client, bucket: _bucketName, path: path);
 
   Future<List<DepartmentSchedule>> fetchSchedules(String department) async {
-    final response = await _client
-        .from(_schedulesTable)
-        .select()
-        .eq('department', department)
-        .order('created_at', ascending: true)
-        .timeout(_requestTimeout);
+    final service = HospService.serviceKeyForDepartment(department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _schedulesTable,
+      replaceCache: false,
+      fetchRemote: () async {
+        final response = await _client
+            .from(_schedulesTable)
+            .select()
+            .eq('department', department)
+            .order('created_at', ascending: true)
+            .timeout(_requestTimeout);
+        return (response as List<dynamic>)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
     return [
-      for (final row in response as List<dynamic>)
-        ?DepartmentSchedule.tryFromJson(Map<String, dynamic>.from(row as Map)),
+      for (final row in rows)
+        if (row['department'] == department)
+          ?DepartmentSchedule.tryFromJson(row),
     ];
   }
 
   Future<DepartmentSchedule> addSchedule(DepartmentSchedule schedule) async {
-    final response = await _client
-        .from(_schedulesTable)
-        .insert(schedule.toJson())
-        .select()
-        .single()
-        .timeout(_requestTimeout);
-    return DepartmentSchedule.tryFromJson(Map<String, dynamic>.from(response))!;
+    final service = HospService.serviceKeyForDepartment(schedule.department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final response = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _schedulesTable,
+      row: schedule.toJson(),
+    );
+    return DepartmentSchedule.tryFromJson(response)!;
   }
 
   Future<void> deleteSchedule(DepartmentSchedule schedule) async {
     final id = schedule.id;
     if (id == null) return;
-    await _client
-        .from(_schedulesTable)
-        .delete()
-        .eq('id', id)
-        .timeout(_requestTimeout);
+    final service = HospService.serviceKeyForDepartment(schedule.department);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _schedulesTable,
+      id: id,
+    );
     await removeFiles([schedule.imagePath]);
   }
 
   Future<void> removeFiles(List<String> paths) async {
     if (paths.isEmpty) return;
-    try {
-      await _client.storage
-          .from(_bucketName)
-          .remove(paths)
-          .timeout(_requestTimeout);
-    } on TimeoutException {
-      // The patient record has already been saved. An orphaned attachment can
-      // be removed later and should not make the successful save appear failed.
-    }
+    final workspaceId = paths.first.split('/').length > 1
+        ? paths.first.split('/')[1]
+        : 'unknown';
+    await OfflineSyncStore.instance.removeFiles(
+      client: _client,
+      service: 'file_storage',
+      workspaceId: workspaceId,
+      bucket: _bucketName,
+      paths: paths,
+    );
   }
 }
 

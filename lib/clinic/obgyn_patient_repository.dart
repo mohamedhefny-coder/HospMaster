@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'obgyn_patient_form_page.dart';
@@ -59,30 +61,46 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
 
   @override
   Future<List<ClinicPatient>> fetchPatients() async {
-    final rows = await _client
-        .from(_table)
-        .select()
-        .order('created_at', ascending: false)
-        .timeout(_requestTimeout);
-
-    return rows
-        .map(
-          (row) =>
-              ClinicPatient.fromJson(Map<String, dynamic>.from(row as Map)),
-        )
-        .toList(growable: false);
+    final workspaceId = await _workspaceId();
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: workspaceId,
+      table: _table,
+      fetchRemote: () async {
+        final response = await _client
+            .from(_table)
+            .select()
+            .order('created_at', ascending: false)
+            .timeout(_requestTimeout);
+        return response
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
+    return rows.map(ClinicPatient.fromJson).toList(growable: false)
+      ..sort((left, right) => right.createdAt.compareTo(left.createdAt));
   }
 
   @override
   Future<ClinicPatient> savePatient(ClinicPatient patient) async {
-    final row = await _client
-        .from(_table)
-        .insert(patient.toJson())
-        .select()
-        .single()
-        .timeout(_requestTimeout);
-    return ClinicPatient.fromJson(Map<String, dynamic>.from(row));
+    final workspaceId = await _workspaceId();
+    final row = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: workspaceId,
+      table: _table,
+      row: {
+        ...patient.toJson(),
+        if (patient.id != null) 'id': patient.id,
+        'created_at': patient.createdAt.toUtc().toIso8601String(),
+      },
+    );
+    return ClinicPatient.fromJson(row);
   }
+
+  Future<String> _workspaceId() =>
+      ServiceAccessRepository(_client).currentWorkspaceId('obgyn_clinic');
 
   @override
   Future<String> uploadImage(
@@ -97,106 +115,175 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
     ).currentWorkspaceId('obgyn_clinic');
     final path =
         'workspaces/$workspaceId/$patientId/${DateTime.now().microsecondsSinceEpoch}_$safeName';
-    await _client.storage
-        .from(_imagesBucket)
-        .uploadBinary(
-          path,
-          bytes,
-          fileOptions: FileOptions(contentType: contentType, upsert: false),
-        )
-        .timeout(_requestTimeout);
-    return path;
+    return OfflineSyncStore.instance.uploadFile(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: workspaceId,
+      bucket: _imagesBucket,
+      path: path,
+      bytes: bytes,
+      contentType: contentType,
+    );
   }
 
   @override
-  Future<String> imageUrl(String path) =>
-      _client.storage.from(_imagesBucket).createSignedUrl(path, 60 * 60);
+  Future<String> imageUrl(String path) async {
+    final bytes = await OfflineSyncStore.instance.downloadFile(
+      client: _client,
+      bucket: _imagesBucket,
+      path: path,
+    );
+    final extension = path.split('.').last.toLowerCase();
+    final contentType = switch (extension) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      _ => 'image/jpeg',
+    };
+    return 'data:$contentType;base64,${base64Encode(bytes)}';
+  }
 
   @override
-  Future<void> updateImages(String patientId, List<String> images) => _client
-      .from(_table)
-      .update({'images': images})
-      .eq('id', patientId)
-      .timeout(_requestTimeout);
+  Future<void> updateImages(String patientId, List<String> images) async {
+    await OfflineSyncStore.instance.updateRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: _table,
+      id: patientId,
+      changes: {'images': images},
+    );
+  }
 
   @override
   Future<void> removeImages(List<String> paths) async {
     if (paths.isEmpty) return;
-    try {
-      await _client.storage.from(_imagesBucket).remove(paths);
-    } on Exception {
-      // The photo is already detached from the file; a leftover blob is harmless.
-    }
+    final workspaceId = paths.first.split('/').length > 1
+        ? paths.first.split('/')[1]
+        : 'unknown';
+    await OfflineSyncStore.instance.removeFiles(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: workspaceId,
+      bucket: _imagesBucket,
+      paths: paths,
+    );
   }
 
   @override
   Future<List<ObgynVisit>> fetchVisits(String patientId) async {
-    final rows = await _client
-        .from('obgyn_visits')
-        .select()
-        .eq('patient_id', patientId)
-        .order('visit_date')
-        .order('created_at')
-        .timeout(_requestTimeout);
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: 'obgyn_visits',
+      replaceCache: false,
+      fetchRemote: () async {
+        final response = await _client
+            .from('obgyn_visits')
+            .select()
+            .eq('patient_id', patientId)
+            .order('visit_date')
+            .order('created_at')
+            .timeout(_requestTimeout);
+        return response
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
     return [
       for (final row in rows)
-        ObgynVisit.fromJson(Map<String, dynamic>.from(row as Map)),
+        if (row['patient_id'] == patientId) ObgynVisit.fromJson(row),
     ];
   }
 
   @override
   Future<ObgynVisit> addVisit(ObgynVisit visit) async {
-    final row = await _client
-        .from('obgyn_visits')
-        .insert(visit.toJson())
-        .select()
-        .single()
-        .timeout(_requestTimeout);
-    return ObgynVisit.fromJson(Map<String, dynamic>.from(row));
+    final row = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: 'obgyn_visits',
+      row: {
+        ...visit.toJson(),
+        if (visit.id != null) 'id': visit.id,
+        'created_at':
+            visit.createdAt?.toUtc().toIso8601String() ??
+            DateTime.now().toUtc().toIso8601String(),
+      },
+      upsert: false,
+    );
+    return ObgynVisit.fromJson(row);
   }
 
   @override
-  Future<void> deleteVisit(String visitId) => _client
-      .from('obgyn_visits')
-      .delete()
-      .eq('id', visitId)
-      .timeout(_requestTimeout);
+  Future<void> deleteVisit(String visitId) async {
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: 'obgyn_visits',
+      id: visitId,
+    );
+  }
 
   @override
   Future<List<ObgynUltrasound>> fetchUltrasounds(String patientId) async {
-    final rows = await _client
-        .from('obgyn_ultrasounds')
-        .select()
-        .eq('patient_id', patientId)
-        .order('scan_date')
-        .order('created_at')
-        .timeout(_requestTimeout);
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: 'obgyn_ultrasounds',
+      replaceCache: false,
+      fetchRemote: () async {
+        final response = await _client
+            .from('obgyn_ultrasounds')
+            .select()
+            .eq('patient_id', patientId)
+            .order('scan_date')
+            .order('created_at')
+            .timeout(_requestTimeout);
+        return response
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
     return [
       for (final row in rows)
-        ObgynUltrasound.fromJson(Map<String, dynamic>.from(row as Map)),
+        if (row['patient_id'] == patientId) ObgynUltrasound.fromJson(row),
     ];
   }
 
   @override
   Future<ObgynUltrasound> addUltrasound(ObgynUltrasound scan) async {
-    final row = await _client
-        .from('obgyn_ultrasounds')
-        .insert(scan.toJson())
-        .select()
-        .single()
-        .timeout(_requestTimeout);
-    return ObgynUltrasound.fromJson(Map<String, dynamic>.from(row));
+    final row = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: 'obgyn_ultrasounds',
+      row: {
+        ...scan.toJson(),
+        if (scan.id != null) 'id': scan.id,
+        'created_at':
+            scan.createdAt?.toUtc().toIso8601String() ??
+            DateTime.now().toUtc().toIso8601String(),
+      },
+      upsert: false,
+    );
+    return ObgynUltrasound.fromJson(row);
   }
 
   @override
   Future<void> deleteUltrasound(ObgynUltrasound scan) async {
     final id = scan.id;
     if (id == null) return;
-    await _client
-        .from('obgyn_ultrasounds')
-        .delete()
-        .eq('id', id)
-        .timeout(_requestTimeout);
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: await _workspaceId(),
+      table: 'obgyn_ultrasounds',
+      id: id,
+    );
     await removeImages(scan.images);
   }
 
@@ -205,6 +292,7 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
     final id = patient.id;
     if (id == null) return;
     final scans = await fetchUltrasounds(id);
+    final visits = await fetchVisits(id);
     var documents = <String>[];
     try {
       final workspaceId = await ServiceAccessRepository(
@@ -219,15 +307,36 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
     } on Exception {
       // Listing is best effort; the file itself is deleted regardless.
     }
-    final deleted = await _client
-        .from(_table)
-        .delete()
-        .eq('id', id)
-        .select('id')
-        .timeout(_requestTimeout);
-    if (deleted.isEmpty) {
-      throw Exception('obgyn_patient_delete: no row was deleted');
+    final workspaceId = await _workspaceId();
+    for (final visit in visits) {
+      if (visit.id != null) {
+        await OfflineSyncStore.instance.deleteRow(
+          client: _client,
+          service: 'obgyn_clinic',
+          workspaceId: workspaceId,
+          table: 'obgyn_visits',
+          id: visit.id!,
+        );
+      }
     }
+    for (final scan in scans) {
+      if (scan.id != null) {
+        await OfflineSyncStore.instance.deleteRow(
+          client: _client,
+          service: 'obgyn_clinic',
+          workspaceId: workspaceId,
+          table: 'obgyn_ultrasounds',
+          id: scan.id!,
+        );
+      }
+    }
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: workspaceId,
+      table: _table,
+      id: id,
+    );
     await removeImages([
       ...patient.images,
       for (final scan in scans) ...scan.images,
@@ -247,18 +356,15 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
     ).currentWorkspaceId('obgyn_clinic');
     final path =
         'workspaces/$workspaceId/documents/$patientId/${DateTime.now().microsecondsSinceEpoch}_$safeName';
-    await _client.storage
-        .from(_imagesBucket)
-        .uploadBinary(
-          path,
-          bytes,
-          fileOptions: const FileOptions(
-            contentType: 'application/pdf',
-            upsert: false,
-          ),
-        )
-        .timeout(_requestTimeout);
-    return path;
+    return OfflineSyncStore.instance.uploadFile(
+      client: _client,
+      service: 'obgyn_clinic',
+      workspaceId: workspaceId,
+      bucket: _imagesBucket,
+      path: path,
+      bytes: bytes,
+      contentType: 'application/pdf',
+    );
   }
 
   @override

@@ -1,3 +1,5 @@
+import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:hospmaster/surgery/supabase_config.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,19 +33,26 @@ class CustomFieldOptions {
   Future<void> _fetch(String service) async {
     if (!SurgerySupabaseConfig.isConfigured) return;
     final client = Supabase.instance.client;
-    final workspace = await client.rpc(
-      'current_workspace_id',
-      params: {'p_service': service},
-    );
-    if (workspace is! String || workspace.isEmpty) {
-      throw StateError('No workspace is available for service $service.');
-    }
+    final workspace = await ServiceAccessRepository(
+      client,
+    ).currentWorkspaceId(service);
     _workspaceIds[service] = workspace;
-    final rows = await client
-        .from(_table)
-        .select('field, value')
-        .eq('service', service)
-        .order('created_at');
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: client,
+      service: service,
+      workspaceId: workspace,
+      table: _table,
+      fetchRemote: () async {
+        final response = await client
+            .from(_table)
+            .select()
+            .eq('service', service)
+            .order('created_at');
+        return response
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
     for (final row in rows) {
       _remember(
         service,
@@ -74,17 +83,24 @@ class CustomFieldOptions {
     if (text.isEmpty) return;
     await load(service);
     final workspace = _workspaceIds[service] ?? 'guest';
+    if (SurgerySupabaseConfig.isConfigured && workspace == 'guest') {
+      throw StateError('The service workspace is unavailable.');
+    }
     if (!_remember(service, workspace, field, text)) return;
     if (!SurgerySupabaseConfig.isConfigured) return;
-    try {
-      await Supabase.instance.client.from(_table).insert({
+    await OfflineSyncStore.instance.saveRow(
+      client: Supabase.instance.client,
+      service: service,
+      workspaceId: workspace,
+      table: _table,
+      row: {
         'field': field,
         'value': text,
         'service': service,
-      });
-    } catch (_) {
-      // Kept in memory for this session if the table is missing or the
-      // user is offline.
-    }
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      upsert: false,
+      ignoreUniqueConflicts: true,
+    );
   }
 }

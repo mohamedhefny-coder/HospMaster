@@ -7,10 +7,15 @@ import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
 import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
+import 'package:hospmaster/clinic/clinic_patient_repository.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
+import 'package:hospmaster/clinic/plastic_surgery_photo_gallery.dart';
+import 'package:hospmaster/clinic/plastic_surgery_patient_profile_page.dart';
 import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
 import 'package:hospmaster/shared/install_app_buttons.dart';
+import 'package:hospmaster/shared/offline_sync_banner.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/custom_waiting_lists_section.dart';
 import 'package:hospmaster/surgery/custom_surgery_departments_section.dart';
@@ -24,6 +29,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SurgerySupabaseConfig.initialize();
+  await OfflineSyncStore.instance.initialize();
+  if (SurgerySupabaseConfig.isConfigured) {
+    OfflineSyncStore.instance.startSync(Supabase.instance.client);
+  }
   runApp(const HospMasterApp());
 }
 
@@ -48,6 +57,10 @@ enum ClinicKind {
   bariatricSurgery,
   internalMedicine,
   nutrition,
+  plasticSurgery,
+  cardiovascular,
+  dermatology,
+  neurosurgery,
 }
 
 enum ObgynMainTab { visits, visitReason }
@@ -87,8 +100,15 @@ class HospMasterApp extends StatelessWidget {
     return MaterialApp(
       title: 'HospMaster',
       debugShowCheckedModeBanner: false,
-      builder: (context, child) =>
-          SafeArea(top: false, child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            const OfflineSyncBanner(),
+            Expanded(child: child ?? const SizedBox.shrink()),
+          ],
+        ),
+      ),
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: teal),
         scaffoldBackgroundColor: const Color(0xFFF7FAFC),
@@ -171,9 +191,12 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   final List<ClinicPatient> _clinicPatients = [];
   late final ObgynPatientRepository _obgynPatientRepository =
       widget.obgynPatientRepository ?? SupabaseObgynPatientRepository();
+  late final ClinicPatientRepository _clinicPatientRepository =
+      ClinicPatientRepository();
   bool _isLoadingObgynPatients = false;
   bool _isSavingObgynPatient = false;
   String? _obgynPatientsError;
+  String? _clinicRecordsError;
   final List<PediatricPatient> _pediatricPatients = [];
   final List<SpecialtyClinicPatient> _specialtyClinicPatients = [];
   String _specialtyPatientSearch = '';
@@ -219,6 +242,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     );
     _doctorNamePrompted =
         _cleanDoctorName(metadata['doctor_name'])?.isNotEmpty ?? false;
+    if (!widget.isGuest) _loadOtherClinicPatients();
   }
 
   String? _cleanDoctorName(Object? value) {
@@ -1372,17 +1396,36 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       return;
     }
     if (kind == ClinicKind.pediatrics) {
-      final patient = await navigator.push<PediatricPatient>(
+      final draft = await navigator.push<PediatricPatient>(
         MaterialPageRoute(
           builder: (_) => PediatricPatientFormPage(isArabic: _isArabic),
         ),
       );
-      if (patient != null && mounted) {
-        setState(() => _pediatricPatients.insert(0, patient));
+      if (draft == null || !mounted) return;
+      var patient = draft;
+      if (!widget.isGuest) {
+        try {
+          final row = await _clinicPatientRepository.savePatient(
+            service: HospService.pediatricsClinic.key,
+            name: patient.name,
+            details: patient.toJson(),
+            id: patient.id,
+            createdAt: patient.createdAt,
+          );
+          patient = PediatricPatient.fromJson(row);
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('تعذر حفظ ملف الطفل: $error')),
+            );
+          }
+          return;
+        }
       }
+      if (mounted) setState(() => _pediatricPatients.insert(0, patient));
       return;
     }
-    final patient = await navigator.push<SpecialtyClinicPatient>(
+    final draft = await navigator.push<SpecialtyClinicPatient>(
       MaterialPageRoute(
         builder: (_) => SpecialtyClinicPatientFormPage(
           type: _specialtyTypeFor(kind),
@@ -1391,8 +1434,79 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ),
       ),
     );
-    if (patient != null && mounted) {
-      setState(() => _specialtyClinicPatients.insert(0, patient));
+    if (draft == null || !mounted) return;
+    var patient = draft;
+    if (!widget.isGuest) {
+      try {
+        final row = await _clinicPatientRepository.savePatient(
+          service: _serviceForClinic(kind).key,
+          name: patient.name,
+          details: patient.toJson(),
+          id: patient.id,
+          createdAt: patient.createdAt,
+        );
+        patient = SpecialtyClinicPatient.fromJson(row);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('تعذر حفظ ملف المريض: $error')),
+          );
+        }
+        return;
+      }
+    }
+    if (mounted) setState(() => _specialtyClinicPatients.insert(0, patient));
+    if (mounted &&
+        patient.type == SpecialtyClinicType.plasticSurgery &&
+        patient.id != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openPlasticSurgeryProfile(patient);
+      });
+    }
+  }
+
+  Future<void> _loadOtherClinicPatients() async {
+    final serviceTypes = <String, SpecialtyClinicType>{
+      HospService.bariatricSurgeryClinic.key:
+          SpecialtyClinicType.bariatricSurgery,
+      HospService.internalMedicineClinic.key:
+          SpecialtyClinicType.internalMedicine,
+      HospService.nutritionClinic.key: SpecialtyClinicType.nutrition,
+      HospService.plasticSurgeryClinic.key: SpecialtyClinicType.plasticSurgery,
+      HospService.cardiovascularClinic.key: SpecialtyClinicType.cardiovascular,
+      HospService.dermatologyClinic.key: SpecialtyClinicType.dermatology,
+      HospService.neurosurgeryClinic.key: SpecialtyClinicType.neurosurgery,
+    };
+    final pediatricService = HospService.pediatricsClinic;
+    try {
+      final pediatricRows = _can(pediatricService)
+          ? await _clinicPatientRepository.fetchPatients(pediatricService.key)
+          : const <Map<String, dynamic>>[];
+      final specialtyRows = <Map<String, dynamic>>[];
+      for (final service in serviceTypes.keys) {
+        if (_can(HospService.fromKey(service)!)) {
+          specialtyRows.addAll(
+            await _clinicPatientRepository.fetchPatients(service),
+          );
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _clinicRecordsError = null;
+        _pediatricPatients
+          ..clear()
+          ..addAll(pediatricRows.map(PediatricPatient.fromJson));
+        _specialtyClinicPatients
+          ..clear()
+          ..addAll(
+            specialtyRows
+                .map(SpecialtyClinicPatient.fromJson)
+                .where((patient) => serviceTypes.containsValue(patient.type)),
+          );
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() => _clinicRecordsError = error.toString());
     }
   }
 
@@ -1400,6 +1514,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     ClinicKind.bariatricSurgery => SpecialtyClinicType.bariatricSurgery,
     ClinicKind.internalMedicine => SpecialtyClinicType.internalMedicine,
     ClinicKind.nutrition => SpecialtyClinicType.nutrition,
+    ClinicKind.plasticSurgery => SpecialtyClinicType.plasticSurgery,
+    ClinicKind.cardiovascular => SpecialtyClinicType.cardiovascular,
+    ClinicKind.dermatology => SpecialtyClinicType.dermatology,
+    ClinicKind.neurosurgery => SpecialtyClinicType.neurosurgery,
     ClinicKind.obgyn || ClinicKind.pediatrics => throw ArgumentError.value(
       kind,
       'kind',
@@ -1413,6 +1531,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     ClinicKind.bariatricSurgery => HospService.bariatricSurgeryClinic,
     ClinicKind.internalMedicine => HospService.internalMedicineClinic,
     ClinicKind.nutrition => HospService.nutritionClinic,
+    ClinicKind.plasticSurgery => HospService.plasticSurgeryClinic,
+    ClinicKind.cardiovascular => HospService.cardiovascularClinic,
+    ClinicKind.dermatology => HospService.dermatologyClinic,
+    ClinicKind.neurosurgery => HospService.neurosurgeryClinic,
   };
 
   Future<void> _showAddObgynPatient(NavigatorState navigator) async {
@@ -1542,6 +1664,13 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           tr('اختر العيادة', 'Choose a clinic'),
           style: const TextStyle(color: Color(0xFF718096), fontSize: 12),
         ),
+        if (_clinicRecordsError case final error?) ...[
+          const SizedBox(height: 8),
+          Text(
+            'تعذر تحميل بيانات بعض العيادات: $error',
+            style: const TextStyle(color: Colors.red),
+          ),
+        ],
         const SizedBox(height: 14),
         Wrap(
           spacing: 16,
@@ -1626,6 +1755,41 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 descriptionEn:
                     'Diet history, activity, and individual nutrition goals',
                 colors: const [Color(0xFF72B85B), Color(0xFF326D32)],
+              ),
+            if (_can(HospService.plasticSurgeryClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.plasticSurgery,
+                service: HospService.plasticSurgeryClinic,
+                descriptionAr: 'تقييم الحالة والتاريخ الجراحي وخطة العلاج',
+                descriptionEn:
+                    'Patient assessment, surgical history, and care plan',
+                colors: const [Color(0xFFB05D8C), Color(0xFF713858)],
+              ),
+            if (_can(HospService.cardiovascularClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.cardiovascular,
+                service: HospService.cardiovascularClinic,
+                descriptionAr: 'متابعة القلب والأوعية والعلامات الحيوية',
+                descriptionEn: 'Track cardiovascular concerns and vital signs',
+                colors: const [Color(0xFFD94B58), Color(0xFF8F2639)],
+              ),
+            if (_can(HospService.dermatologyClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.dermatology,
+                service: HospService.dermatologyClinic,
+                descriptionAr: 'متابعة الشكاوى الجلدية والحساسية والعلاج',
+                descriptionEn:
+                    'Manage skin concerns, allergies, and treatment plans',
+                colors: const [Color(0xFF588C78), Color(0xFF315D50)],
+              ),
+            if (_can(HospService.neurosurgeryClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.neurosurgery,
+                service: HospService.neurosurgeryClinic,
+                descriptionAr: 'تقييم الأعراض العصبية والتاريخ المرضي',
+                descriptionEn:
+                    'Assess neurological concerns and medical history',
+                colors: const [Color(0xFF6574B8), Color(0xFF3B477C)],
               ),
           ],
         ),
@@ -1864,6 +2028,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       SpecialtyClinicType.bariatricSurgery => const Color(0xFF7044B8),
       SpecialtyClinicType.internalMedicine => const Color(0xFF147D72),
       SpecialtyClinicType.nutrition => const Color(0xFF4A8B42),
+      SpecialtyClinicType.plasticSurgery => const Color(0xFFB05D8C),
+      SpecialtyClinicType.cardiovascular => const Color(0xFFD94B58),
+      SpecialtyClinicType.dermatology => const Color(0xFF588C78),
+      SpecialtyClinicType.neurosurgery => const Color(0xFF6574B8),
     };
     final query = _specialtyPatientSearch.trim().toLowerCase();
     final patients = [
@@ -2053,7 +2221,70 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       'ملف متكامل للعادات الغذائية والنشاط والأهداف',
       'A focused record of food habits, activity, and goals',
     ),
+    SpecialtyClinicType.plasticSurgery => tr(
+      'تقييم الحالة والتاريخ الجراحي وخطة الرعاية',
+      'Patient assessment, surgical history, and care plan',
+    ),
+    SpecialtyClinicType.cardiovascular => tr(
+      'متابعة الشكوى القلبية والعلامات الحيوية',
+      'Track cardiovascular concerns and vital signs',
+    ),
+    SpecialtyClinicType.dermatology => tr(
+      'توثيق الشكوى الجلدية والتاريخ المرضي والعلاج',
+      'Record skin concerns, medical history, and treatment',
+    ),
+    SpecialtyClinicType.neurosurgery => tr(
+      'متابعة الأعراض العصبية والتاريخ المرضي',
+      'Track neurological concerns and medical history',
+    ),
   };
+
+  void _updateSpecialtyClinicPatient(SpecialtyClinicPatient updated) {
+    final index = _specialtyClinicPatients.indexWhere(
+      (current) => current.id == updated.id,
+    );
+    if (index >= 0) {
+      setState(() => _specialtyClinicPatients[index] = updated);
+    }
+  }
+
+  Widget _plasticSurgeryPhotoGallery(
+    SpecialtyClinicPatient patient, {
+    bool modal = false,
+  }) => PlasticSurgeryPhotoGallery(
+    key: ValueKey('plastic-gallery-${patient.id}${modal ? '-modal' : ''}'),
+    patient: patient,
+    repository: _clinicPatientRepository,
+    isArabic: _isArabic,
+    onPatientChanged: _updateSpecialtyClinicPatient,
+  );
+
+  void _openPlasticSurgeryProfile(SpecialtyClinicPatient patient) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlasticSurgeryPatientProfilePage(
+          patient: patient,
+          repository: _clinicPatientRepository,
+          isArabic: _isArabic,
+          onPatientChanged: _updateSpecialtyClinicPatient,
+        ),
+      ),
+    );
+  }
+
+  void _openPlasticSurgeryPhotoGallery(SpecialtyClinicPatient patient) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.9,
+        child: SingleChildScrollView(
+          child: _plasticSurgeryPhotoGallery(patient, modal: true),
+        ),
+      ),
+    );
+  }
 
   Widget _specialtyPatientCard(SpecialtyClinicPatient patient, Color accent) {
     final serviceIcon = switch (patient.type) {
@@ -2062,9 +2293,20 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       SpecialtyClinicType.internalMedicine =>
         HospService.internalMedicineClinic.icon,
       SpecialtyClinicType.nutrition => HospService.nutritionClinic.icon,
+      SpecialtyClinicType.plasticSurgery =>
+        HospService.plasticSurgeryClinic.icon,
+      SpecialtyClinicType.cardiovascular =>
+        HospService.cardiovascularClinic.icon,
+      SpecialtyClinicType.dermatology => HospService.dermatologyClinic.icon,
+      SpecialtyClinicType.neurosurgery => HospService.neurosurgeryClinic.icon,
     };
     final detailRows = <(String, String)>[
       if (patient.phone.isNotEmpty) (tr('الهاتف', 'Phone'), patient.phone),
+      if (patient.formattedAge.isNotEmpty) ('Age', patient.formattedAge),
+      if (patient.whatsapp.isNotEmpty)
+        (tr('واتساب', 'WhatsApp'), patient.whatsapp),
+      if (patient.address.isNotEmpty)
+        (tr('العنوان', 'Address'), patient.address),
       if (patient.birthDate != null)
         (
           tr('تاريخ الميلاد', 'Birth date'),
@@ -2087,8 +2329,16 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         (tr('الوزن', 'Weight'), '${patient.weight} kg'),
       if (patient.height.isNotEmpty)
         (tr('الطول', 'Height'), '${patient.height} cm'),
+      if (patient.type == SpecialtyClinicType.plasticSurgery &&
+          patient.bmi != null)
+        (tr('مؤشر كتلة الجسم', 'BMI'), patient.bmi!.toStringAsFixed(1)),
       if (patient.waist.isNotEmpty)
         (tr('محيط الخصر', 'Waist'), '${patient.waist} cm'),
+      if (patient.hipCircumference.isNotEmpty)
+        (
+          tr('محيط الحوض', 'Hip circumference'),
+          '${patient.hipCircumference} cm',
+        ),
       if (patient.bloodPressure.isNotEmpty)
         (tr('ضغط الدم', 'Blood pressure'), patient.bloodPressure),
       if (patient.pulse.isNotEmpty)
@@ -2101,8 +2351,30 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         (tr('سكر الدم', 'Blood glucose'), patient.bloodGlucose),
       if (patient.conditions.isNotEmpty)
         (tr('حالات مصاحبة', 'Conditions'), patient.conditions.join('، ')),
+      if (patient.medicalHistoryFlags.isNotEmpty)
+        (
+          tr('مؤشرات التاريخ الصحي', 'Medical history flags'),
+          patient.medicalHistoryFlags.join('، '),
+        ),
+      if (patient.smokingStatus.isNotEmpty)
+        (
+          tr('حالة التدخين', 'Smoking status'),
+          switch (patient.smokingStatus) {
+            'never' => tr('لا يدخن', 'Never'),
+            'current' => tr('مدخن حاليًا', 'Current'),
+            'former' => tr('مدخن سابقًا', 'Former'),
+            _ => tr('غير معروف', 'Unknown'),
+          },
+        ),
       if (patient.medicalHistory.isNotEmpty)
         (tr('التاريخ المرضي', 'Medical history'), patient.medicalHistory),
+      if (patient.previousSurgeries.isNotEmpty)
+        (
+          tr('العمليات السابقة', 'Previous surgeries'),
+          patient.previousSurgeries,
+        ),
+      if (patient.anesthesiaHistory.isNotEmpty)
+        (tr('تاريخ التخدير', 'Anesthesia history'), patient.anesthesiaHistory),
       if (patient.allergies.isNotEmpty)
         (tr('الحساسية', 'Allergies'), patient.allergies),
       if (patient.medications.isNotEmpty)
@@ -2140,7 +2412,72 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         if (patient.weight.isNotEmpty) '${patient.weight} kg',
         if (patient.activity.isNotEmpty) patient.activity,
       ].join(' · '),
+      SpecialtyClinicType.plasticSurgery => [
+        if (patient.complaint.isNotEmpty) patient.complaint,
+        if (patient.bmi != null)
+          '${tr('BMI', 'BMI')} ${patient.bmi!.toStringAsFixed(1)}',
+        if (patient.waist.isNotEmpty)
+          '${tr('الخصر', 'Waist')} ${patient.waist} cm',
+        if (patient.hipCircumference.isNotEmpty)
+          '${tr('الحوض', 'Hip')} ${patient.hipCircumference} cm',
+        ...patient.conditions.take(2),
+      ].join(' · '),
+      SpecialtyClinicType.cardiovascular => [
+        if (patient.complaint.isNotEmpty) patient.complaint,
+        if (patient.bloodPressure.isNotEmpty)
+          '${tr('ضغط', 'BP')} ${patient.bloodPressure}',
+        if (patient.pulse.isNotEmpty) '${patient.pulse} bpm',
+      ].join(' · '),
+      SpecialtyClinicType.dermatology => [
+        if (patient.complaint.isNotEmpty) patient.complaint,
+        ...patient.conditions.take(2),
+      ].join(' · '),
+      SpecialtyClinicType.neurosurgery => [
+        if (patient.complaint.isNotEmpty) patient.complaint,
+        ...patient.conditions.take(2),
+      ].join(' · '),
     };
+    if (patient.type == SpecialtyClinicType.plasticSurgery) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        color: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: Color(0xFFE4EAF0)),
+        ),
+        child: ListTile(
+          key: ValueKey('plastic-profile-open-${patient.id}'),
+          onTap: () => _openPlasticSurgeryProfile(patient),
+          leading: CircleAvatar(
+            backgroundColor: accent.withValues(alpha: 0.12),
+            child: Icon(serviceIcon, color: accent),
+          ),
+          title: Text(
+            patient.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Color(0xFF26384A),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          subtitle: Text(
+            summary.isEmpty
+                ? tr('اضغط لعرض ملف المريض', 'Tap to open patient file')
+                : summary,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: Icon(
+            _isArabic
+                ? Icons.chevron_left_rounded
+                : Icons.chevron_right_rounded,
+            color: accent,
+          ),
+        ),
+      );
+    }
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       color: Colors.white,
@@ -2154,12 +2491,33 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           backgroundColor: accent.withValues(alpha: 0.12),
           child: Icon(serviceIcon, color: accent),
         ),
-        title: Text(
-          patient.name,
-          style: const TextStyle(
-            color: Color(0xFF26384A),
-            fontWeight: FontWeight.w800,
-          ),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                patient.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF26384A),
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (patient.type == SpecialtyClinicType.plasticSurgery)
+              IconButton(
+                key: ValueKey('plastic-gallery-open-${patient.id}'),
+                tooltip: tr('فتح معرض الصور', 'Open photo gallery'),
+                onPressed: patient.id == null
+                    ? null
+                    : () => _openPlasticSurgeryPhotoGallery(patient),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.photo_library_outlined,
+                  color: Color(0xFFB05D8C),
+                ),
+              ),
+          ],
         ),
         subtitle: Text(
           summary.isEmpty
@@ -2169,6 +2527,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           overflow: TextOverflow.ellipsis,
         ),
         children: [
+          if (patient.type == SpecialtyClinicType.plasticSurgery)
+            _plasticSurgeryPhotoGallery(patient),
           for (final (label, value) in detailRows)
             ListTile(
               dense: true,

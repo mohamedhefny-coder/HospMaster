@@ -14,6 +14,8 @@ enum PediatricVaccinationStatus { unknown, upToDate, needsReview }
 class PediatricPatient {
   const PediatricPatient({
     required this.name,
+    this.id,
+    this.createdAt,
     this.isBoy = true,
     this.birthDate,
     this.guardian = '',
@@ -36,6 +38,8 @@ class PediatricPatient {
     this.notes = '',
   });
 
+  final String? id;
+  final DateTime? createdAt;
   final String name;
   final bool isBoy;
   final DateTime? birthDate;
@@ -57,6 +61,67 @@ class PediatricPatient {
   final String currentMedications;
   final String developmentNotes;
   final String notes;
+
+  factory PediatricPatient.fromJson(Map<String, dynamic> row) {
+    final details = row['details'] is Map
+        ? Map<String, dynamic>.from(row['details'] as Map)
+        : row;
+    return PediatricPatient(
+      id: row['id']?.toString(),
+      createdAt: DateTime.tryParse(row['created_at']?.toString() ?? ''),
+      name: row['patient_name'] as String? ?? details['name'] as String? ?? '',
+      isBoy: details['is_boy'] as bool? ?? true,
+      birthDate: DateTime.tryParse(details['birth_date']?.toString() ?? ''),
+      guardian: details['guardian'] as String? ?? '',
+      phone: details['phone'] as String? ?? '',
+      reasons: (details['reasons'] as List? ?? const [])
+          .whereType<String>()
+          .toList(),
+      complaint: details['complaint'] as String? ?? '',
+      weight: details['weight'] as String? ?? '',
+      height: details['height'] as String? ?? '',
+      headCircumference: details['head_circumference'] as String? ?? '',
+      temperature: details['temperature'] as String? ?? '',
+      birthType: details['birth_type'] as String? ?? '',
+      preterm: details['preterm'] as bool? ?? false,
+      birthWeight: details['birth_weight'] as String? ?? '',
+      feeding: details['feeding'] as String? ?? '',
+      vaccinationStatus: PediatricVaccinationStatus.values.firstWhere(
+        (status) => status.name == details['vaccination_status'],
+        orElse: () => PediatricVaccinationStatus.unknown,
+      ),
+      history: (details['history'] as List? ?? const [])
+          .whereType<String>()
+          .toList(),
+      allergies: details['allergies'] as String? ?? '',
+      currentMedications: details['current_medications'] as String? ?? '',
+      developmentNotes: details['development_notes'] as String? ?? '',
+      notes: details['notes'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'is_boy': isBoy,
+    'birth_date': birthDate?.toIso8601String(),
+    'guardian': guardian,
+    'phone': phone,
+    'reasons': reasons,
+    'complaint': complaint,
+    'weight': weight,
+    'height': height,
+    'head_circumference': headCircumference,
+    'temperature': temperature,
+    'birth_type': birthType,
+    'preterm': preterm,
+    'birth_weight': birthWeight,
+    'feeding': feeding,
+    'vaccination_status': vaccinationStatus.name,
+    'history': history,
+    'allergies': allergies,
+    'current_medications': currentMedications,
+    'development_notes': developmentNotes,
+    'notes': notes,
+  };
 
   /// Age as (years, months, days) calendar difference from [birthDate].
   (int, int, int)? age([DateTime? now]) {

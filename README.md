@@ -13,8 +13,9 @@ outpatient clinics, appointments, patient records, and waiting lists.
 - Appointment scheduling that adds the patient to the waiting list.
 - Searchable local patient records.
 
-The current data is local demonstration data. Do not use it to store real
-patient data.
+The dashboard's sample appointments and queue are demonstration data. Clinical
+records in connected services are stored in Supabase; configure access and
+security policies before using real patient data.
 
 ## Supported targets
 
@@ -44,6 +45,36 @@ by Git), fill in the values, and run
 `flutter run --dart-define-from-file=supabase.env.json` or use the
 "HospMaster (Supabase)" VS Code launch configuration. Only use the publishable
 (anon) key; never put a `sb_secret_`/service_role key in the app.
+
+#### Offline patient entry
+
+Authenticated patient and waiting-list records, follow-up visits, scans,
+department schedules, uploaded attachments, custom field options, and the
+pediatrics/specialty clinic forms are stored in an AES-256 encrypted local
+Hive database and queued for Supabase when a connection returns. A banner at
+the top of the app shows when changes are waiting or could not be synchronized.
+The app also caches the signed-in user's service access and workspace so they
+can reopen approved services offline for up to seven days after the last
+successful access refresh.
+
+Sign in and open the relevant service once while online before relying on
+offline entry. On the web, use HTTPS and the same browser profile/origin; the
+offline database is local to that browser and does not appear on another
+device until synchronization succeeds. Keep devices protected with a screen
+lock. Guest-mode data and the dashboard's sample appointments/queue are
+demonstration data and are not synchronized.
+
+To enable cloud synchronization for pediatric and specialty clinic patient
+forms, run
+[`20261209_clinic_patients.sql`](supabase/migrations/20261209_clinic_patients.sql)
+after `20261203_service_workspaces.sql` and
+`20261205_specialty_clinics.sql`. To add the plastic surgery, cardiovascular,
+dermatology, and neurosurgery clinics, also run
+[`20261209_add_clinic_specialties.sql`](supabase/migrations/20261209_add_clinic_specialties.sql)
+after `20261209_clinic_patients.sql`. For the private plastic surgery
+before/after image gallery, also run
+[`20261209_plastic_surgery_photo_gallery.sql`](supabase/migrations/20261209_plastic_surgery_photo_gallery.sql)
+after `20261209_add_clinic_specialties.sql`.
 
 Without these values, the surgery waiting-list card displays an explicit setup
 message and does not attempt a connection.

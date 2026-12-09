@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 const _ink = Color(0xFF1E1B3A);
@@ -112,6 +114,18 @@ class ObgynPhotoImage extends StatelessWidget {
         if (snapshot.hasError) return _placeholder(Icons.broken_image_rounded);
         final data = snapshot.data;
         if (data == null) return _placeholder(null);
+        if (data.startsWith('data:')) {
+          try {
+            return Image.memory(
+              base64Decode(data.substring(data.indexOf(',') + 1)),
+              fit: fit,
+              errorBuilder: (context, error, stack) =>
+                  _placeholder(Icons.broken_image_rounded),
+            );
+          } on FormatException {
+            return _placeholder(Icons.broken_image_rounded);
+          }
+        }
         return Image.network(
           data,
           fit: fit,

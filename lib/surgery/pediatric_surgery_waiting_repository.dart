@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 // Doctor names are matched by exact string; data may hold "د.أحمد" or "د. أحمد".
@@ -143,6 +144,12 @@ class PediatricSurgeryWaitingRepository {
 
   static const Duration _requestTimeout = Duration(seconds: 45);
 
+  String get _service =>
+      listId == null ? 'pediatric_surgery' : 'other_waiting_lists';
+
+  Future<String> get _workspaceId =>
+      ServiceAccessRepository(_client).currentWorkspaceId(_service);
+
   /// Uploads a patient image and returns its storage path.
   Future<String> uploadImage(
     Uint8List bytes,
@@ -158,63 +165,99 @@ class PediatricSurgeryWaitingRepository {
     ).currentWorkspaceId(service);
     final path =
         'workspaces/$workspaceId/patients/${DateTime.now().microsecondsSinceEpoch}_$safeName';
-    await _client.storage
-        .from(_imagesBucket)
-        .uploadBinary(
-          path,
-          bytes,
-          fileOptions: FileOptions(contentType: contentType, upsert: false),
-        );
-    return path;
+    return OfflineSyncStore.instance.uploadFile(
+      client: _client,
+      service: _service,
+      workspaceId: workspaceId,
+      bucket: _imagesBucket,
+      path: path,
+      bytes: bytes,
+      contentType: contentType,
+    );
   }
 
   Future<String> imageUrl(String path) =>
       _client.storage.from(_imagesBucket).createSignedUrl(path, 60 * 60);
 
-  /// Image bytes held in memory (demo mode only); `null` means use [imageUrl].
-  Future<Uint8List?> memoryImage(String path) async => null;
+  /// Returns cached bytes when available; `null` means use [imageUrl].
+  Future<Uint8List?> memoryImage(String path) async {
+    try {
+      return await OfflineSyncStore.instance.downloadFile(
+        client: _client,
+        bucket: _imagesBucket,
+        path: path,
+      );
+    } catch (error) {
+      if (OfflineSyncStore.isNetworkError(error)) return null;
+      rethrow;
+    }
+  }
 
   Future<void> removeImages(List<String> paths) async {
     if (paths.isEmpty) return;
-    try {
-      await _client.storage.from(_imagesBucket).remove(paths);
-    } catch (_) {}
+    final workspaceId = paths.first.split('/').length > 1
+        ? paths.first.split('/')[1]
+        : 'unknown';
+    await OfflineSyncStore.instance.removeFiles(
+      client: _client,
+      service: _service,
+      workspaceId: workspaceId,
+      bucket: _imagesBucket,
+      paths: paths,
+    );
   }
 
   Future<List<PediatricSurgeryWaitingPatient>> fetchPatients() async {
+    final workspaceId = await _workspaceId;
     var query = _client.from(_tableName).select();
     final list = listId;
     if (list != null) query = query.eq('list_id', list);
-    final response = await query
-        .order('date', ascending: true)
-        .order('created_at', ascending: true)
-        .timeout(_requestTimeout);
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: _service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      replaceCache: listId == null,
+      fetchRemote: () async {
+        final response = await query
+            .order('date', ascending: true)
+            .order('created_at', ascending: true)
+            .timeout(_requestTimeout);
+        return (response as List<dynamic>)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
 
-    return (response as List<dynamic>)
-        .map(
-          (row) => PediatricSurgeryWaitingPatient.fromJson(
-            Map<String, dynamic>.from(row as Map),
-          ),
-        )
-        .toList(growable: false);
+    return rows
+        .where((row) => listId == null || row['list_id'] == listId)
+        .map(PediatricSurgeryWaitingPatient.fromJson)
+        .toList(growable: false)
+      ..sort((left, right) {
+        final byDate = left.date.compareTo(right.date);
+        if (byDate != 0) return byDate;
+        return (left.createdAt ?? DateTime(0)).compareTo(
+          right.createdAt ?? DateTime(0),
+        );
+      });
   }
 
   Future<PediatricSurgeryWaitingPatient> addPatient(
     PediatricSurgeryWaitingPatient patient,
   ) async {
-    final response = await _client
-        .from(_tableName)
-        .insert({
-          ...patient.toInsertJson(),
-          if (listId != null) 'list_id': listId,
-        })
-        .select()
-        .single()
-        .timeout(_requestTimeout);
-
-    return PediatricSurgeryWaitingPatient.fromJson(
-      Map<String, dynamic>.from(response),
+    final response = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: _service,
+      workspaceId: await _workspaceId,
+      table: _tableName,
+      row: {
+        ...patient.toInsertJson(),
+        if (listId != null) 'list_id': listId,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      },
     );
+
+    return PediatricSurgeryWaitingPatient.fromJson(response);
   }
 
   Future<PediatricSurgeryWaitingPatient> updatePatient(
@@ -225,43 +268,54 @@ class PediatricSurgeryWaitingRepository {
       throw ArgumentError('Patient id is required for updates.');
     }
 
-    final response = await _client
-        .from(_tableName)
-        .update(patient.toUpdateJson())
-        .eq('id', id)
-        .select()
-        .single()
-        .timeout(_requestTimeout);
+    final workspaceId = await _workspaceId;
+    final response = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: _service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      row: {...patient.toUpdateJson(), 'id': id},
+    );
+    return PediatricSurgeryWaitingPatient.fromJson(response);
+  }
 
-    return PediatricSurgeryWaitingPatient.fromJson(
-      Map<String, dynamic>.from(response),
+  Future<void> deletePatient(String id) async {
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: _service,
+      workspaceId: await _workspaceId,
+      table: _tableName,
+      id: id,
     );
   }
 
-  Future<void> deletePatient(String id) {
-    return _client
-        .from(_tableName)
-        .delete()
-        .eq('id', id)
-        .timeout(_requestTimeout);
+  Future<void> deletePatients(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final workspaceId = await _workspaceId;
+    for (final id in ids) {
+      await OfflineSyncStore.instance.deleteRow(
+        client: _client,
+        service: _service,
+        workspaceId: workspaceId,
+        table: _tableName,
+        id: id,
+      );
+    }
   }
 
-  Future<void> deletePatients(List<String> ids) {
-    if (ids.isEmpty) return Future.value();
-    return _client
-        .from(_tableName)
-        .delete()
-        .inFilter('id', ids)
-        .timeout(_requestTimeout);
-  }
-
-  Future<void> setDoctorForPatients(List<String> ids, String doctor) {
-    if (ids.isEmpty) return Future.value();
-    return _client
-        .from(_tableName)
-        .update({'doctor': doctor})
-        .inFilter('id', ids)
-        .timeout(_requestTimeout);
+  Future<void> setDoctorForPatients(List<String> ids, String doctor) async {
+    if (ids.isEmpty) return;
+    final workspaceId = await _workspaceId;
+    for (final id in ids) {
+      await OfflineSyncStore.instance.updateRow(
+        client: _client,
+        service: _service,
+        workspaceId: workspaceId,
+        table: _tableName,
+        id: id,
+        changes: {'doctor': doctor},
+      );
+    }
   }
 }
 
@@ -285,46 +339,116 @@ class PediatricSurgeryDoctorsRepository {
   static const Duration _requestTimeout = Duration(seconds: 45);
 
   Future<List<String>> fetchDoctorNames() async {
-    var query = _client.from(_tableName).select('name');
+    final service = listId == null
+        ? 'pediatric_surgery'
+        : 'other_waiting_lists';
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    var query = _client.from(_tableName).select();
     final list = listId;
     if (list != null) query = query.eq('list_id', list);
-    final response = await query
-        .order('created_at', ascending: true)
-        .timeout(_requestTimeout);
-    return (response as List<dynamic>)
-        .map((row) => (row as Map)['name'] as String)
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      replaceCache: listId == null,
+      fetchRemote: () async {
+        final response = await query
+            .order('created_at', ascending: true)
+            .timeout(_requestTimeout);
+        return (response as List<dynamic>)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
+    return rows
+        .where((row) => listId == null || row['list_id'] == listId)
+        .map((row) => row['name'] as String)
         .toList(growable: false);
   }
 
-  Future<void> addDoctor(String name) {
-    return _client
-        .from(_tableName)
-        .insert({'name': name, if (listId != null) 'list_id': listId})
-        .timeout(_requestTimeout);
+  Future<void> addDoctor(String name) async {
+    final service = listId == null
+        ? 'pediatric_surgery'
+        : 'other_waiting_lists';
+    await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: service,
+      workspaceId: await ServiceAccessRepository(
+        _client,
+      ).currentWorkspaceId(service),
+      table: _tableName,
+      row: {
+        'name': name,
+        if (listId != null) 'list_id': listId,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
   }
 
   /// Throws when nothing was updated, e.g. because the user is not an admin.
   Future<void> renameDoctor(String oldName, String newName) async {
-    var query = _client
-        .from(_tableName)
-        .update({'name': newName})
-        .eq('name', oldName);
-    final list = listId;
-    if (list != null) query = query.eq('list_id', list);
-    final updated = await query.select('id').timeout(_requestTimeout);
-    if ((updated as List).isEmpty) {
-      throw StateError('Doctor was not updated.');
-    }
+    final service = listId == null
+        ? 'pediatric_surgery'
+        : 'other_waiting_lists';
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final rows = await _loadDoctorRows(service, workspaceId);
+    final existing = rows.where((row) => row['name'] == oldName).firstOrNull;
+    if (existing == null) throw StateError('Doctor was not updated.');
+    await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      row: {...existing, 'name': newName},
+    );
   }
 
   Future<void> deleteDoctor(String name) async {
-    var query = _client.from(_tableName).delete().eq('name', name);
+    final service = listId == null
+        ? 'pediatric_surgery'
+        : 'other_waiting_lists';
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId(service);
+    final rows = await _loadDoctorRows(service, workspaceId);
+    final existing = rows.where((row) => row['name'] == name).firstOrNull;
+    if (existing == null) throw StateError('Doctor was not deleted.');
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      id: existing['id'] as String,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadDoctorRows(
+    String service,
+    String workspaceId,
+  ) async {
+    var query = _client.from(_tableName).select();
     final list = listId;
     if (list != null) query = query.eq('list_id', list);
-    final deleted = await query.select('id').timeout(_requestTimeout);
-    if ((deleted as List).isEmpty) {
-      throw StateError('Doctor was not deleted.');
-    }
+    return OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: service,
+      workspaceId: workspaceId,
+      table: _tableName,
+      replaceCache: listId == null,
+      fetchRemote: () async {
+        final response = await query
+            .order('created_at', ascending: true)
+            .timeout(_requestTimeout);
+        return (response as List<dynamic>)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
   }
 }
 
@@ -480,47 +604,68 @@ class WaitingListsRepository {
   static const Duration _requestTimeout = Duration(seconds: 45);
 
   Future<List<WaitingList>> fetchLists() async {
-    final response = await _client
-        .from(_tableName)
-        .select()
-        .order('created_at', ascending: true)
-        .timeout(_requestTimeout);
-    return (response as List<dynamic>)
-        .map(
-          (row) => WaitingList.fromJson(Map<String, dynamic>.from(row as Map)),
-        )
-        .toList(growable: false);
+    final workspaceId = await ServiceAccessRepository(
+      _client,
+    ).currentWorkspaceId('other_waiting_lists');
+    final rows = await OfflineSyncStore.instance.loadRows(
+      client: _client,
+      service: 'other_waiting_lists',
+      workspaceId: workspaceId,
+      table: _tableName,
+      fetchRemote: () async {
+        final response = await _client
+            .from(_tableName)
+            .select()
+            .order('created_at', ascending: true)
+            .timeout(_requestTimeout);
+        return (response as List<dynamic>)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList();
+      },
+    );
+    return rows.map(WaitingList.fromJson).toList(growable: false);
   }
 
   Future<WaitingList> createList(String name) async {
-    final response = await _client
-        .from(_tableName)
-        .insert({'name': name})
-        .select()
-        .single()
-        .timeout(_requestTimeout);
-    return WaitingList.fromJson(Map<String, dynamic>.from(response));
+    final response = await OfflineSyncStore.instance.saveRow(
+      client: _client,
+      service: 'other_waiting_lists',
+      workspaceId: await ServiceAccessRepository(
+        _client,
+      ).currentWorkspaceId('other_waiting_lists'),
+      table: _tableName,
+      row: {
+        'name': name,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+    return WaitingList.fromJson(response);
   }
 
   Future<void> renameList(String id, String name) async {
-    final updated = await _client
-        .from(_tableName)
-        .update({'name': name})
-        .eq('id', id)
-        .select('id')
-        .timeout(_requestTimeout);
-    if ((updated as List).isEmpty) throw StateError('List was not updated.');
+    await OfflineSyncStore.instance.updateRow(
+      client: _client,
+      service: 'other_waiting_lists',
+      workspaceId: await ServiceAccessRepository(
+        _client,
+      ).currentWorkspaceId('other_waiting_lists'),
+      table: _tableName,
+      id: id,
+      changes: {'name': name},
+    );
   }
 
   /// Removes the list; its doctors and patients are deleted with it.
   Future<void> deleteList(String id) async {
-    final deleted = await _client
-        .from(_tableName)
-        .delete()
-        .eq('id', id)
-        .select('id')
-        .timeout(_requestTimeout);
-    if ((deleted as List).isEmpty) throw StateError('List was not deleted.');
+    await OfflineSyncStore.instance.deleteRow(
+      client: _client,
+      service: 'other_waiting_lists',
+      workspaceId: await ServiceAccessRepository(
+        _client,
+      ).currentWorkspaceId('other_waiting_lists'),
+      table: _tableName,
+      id: id,
+    );
   }
 
   PediatricSurgeryWaitingRepository waitingRepositoryFor(String listId) =>
