@@ -1,8 +1,84 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
+import 'package:hospmaster/clinic/pediatric_patient_profile_page.dart';
+import 'package:hospmaster/clinic/pediatric_formula_catalog.dart';
 
 void main() {
+  test(
+    'formula suggestions use age and clinical concern without prescribing',
+    () {
+      final options = formulaOptionsFor(
+        ageMonths: 4,
+        complaint: 'قيء وارتجاع',
+        diagnosis: 'GERD',
+      );
+      expect(options.first.tags, contains('reflux'));
+      expect(options.every((option) => option.minMonths <= 4), isTrue);
+    },
+  );
+
+  testWidgets(
+    'pediatric profile shows filled sections and hides empty fields',
+    (tester) async {
+      var editPressed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PediatricPatientProfilePage(
+            patient: PediatricPatient(
+              name: 'ليان',
+              birthDate: DateTime.now().subtract(const Duration(days: 400)),
+              diagnosis: 'التهاب رئوي',
+              reasons: const ['Cough'],
+            ),
+            isArabic: true,
+            onEdit: () => editPressed = true,
+          ),
+        ),
+      );
+
+      expect(find.text('ليان'), findsWidgets);
+      expect(find.text('التهاب رئوي'), findsWidgets);
+      expect(find.text('الزيارة الحالية'), findsOneWidget);
+      expect(find.text('التواصل'), findsNothing);
+      await tester.tap(find.byTooltip('تعديل الملف'));
+      expect(editPressed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'pediatric growth tab renders advanced charts and comparison model',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PediatricPatientProfilePage(
+            patient: PediatricPatient(
+              name: 'يوسف',
+              isBoy: true,
+              birthDate: DateTime.now().subtract(const Duration(days: 365)),
+              weight: '9.5',
+              height: '74',
+              headCircumference: '46',
+            ),
+            isArabic: true,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('النمو'));
+      await tester.pumpAndSettle();
+      expect(find.text('المنحنيات السريرية'), findsOneWidget);
+      for (var i = 0; i < 4; i++) {
+        await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('مجسم مقارنة النمو'));
+      await tester.pumpAndSettle();
+      expect(find.text('طفلك'), findsOneWidget);
+      expect(find.text('المرجع العمري'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'pediatric intake captures safety details without assuming vaccines are complete',
     (tester) async {

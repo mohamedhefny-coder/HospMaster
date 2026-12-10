@@ -427,6 +427,8 @@ begin
 
   if tg_argv[0] = 'department' then
     service_key := public.surgery_service_for_department(new.department);
+  elsif tg_argv[0] = 'service' then
+    service_key := new.service;
   else
     service_key := tg_argv[0];
   end if;

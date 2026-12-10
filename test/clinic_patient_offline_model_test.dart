@@ -1,14 +1,53 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hospmaster/clinic/clinic_patient_repository.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
+import 'package:hospmaster/clinic/pediatric_vaccinations.dart';
 import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
 
 void main() {
+  test('clinic storage explains the broken workspace trigger migration', () {
+    expect(
+      describeClinicPatientStorageError(
+        'No approved workspace for service service',
+      ),
+      contains('20261211_fix_clinic_patient_workspace.sql'),
+    );
+  });
+
   test('pediatric patient data survives the local record JSON shape', () {
     final patient = PediatricPatient(
       id: 'pediatric-1',
       name: 'Child',
       isBoy: false,
-      guardian: 'Guardian',
+      whatsapp: '01000000001',
+      diagnosis: 'Upper respiratory infection',
+      completedVaccinationIds: const ['bcg-birth', 'hepb-birth'],
+      familyHistory: 'Asthma',
+      medicalHistoryDetails: 'Previous pneumonia',
+      geneticHistory: 'Beta thalassemia trait',
+      formulaFeeding: 'Standard infant formula, 60 ml',
+      followUpDate: DateTime(2027, 1, 15),
+      visits: [
+        PediatricVisitRecord(
+          date: DateTime(2026, 12, 10),
+          complaint: 'Cough',
+          diagnosis: 'Upper respiratory infection',
+        ),
+      ],
+      measurements: [
+        PediatricMeasurementRecord(
+          date: DateTime(2026, 12, 10),
+          weight: '8.5',
+          height: '72',
+        ),
+      ],
+      additionalVaccinations: const [
+        PediatricAdditionalVaccination(
+          name: 'Influenza',
+          when: '12 months',
+          taken: true,
+        ),
+      ],
       reasons: const ['Fever'],
       vaccinationStatus: PediatricVaccinationStatus.needsReview,
       notes: 'Follow up',
@@ -28,6 +67,18 @@ void main() {
     expect(restored.reasons, patient.reasons);
     expect(restored.vaccinationStatus, patient.vaccinationStatus);
     expect(restored.notes, patient.notes);
+    expect(restored.whatsapp, '01000000001');
+    expect(restored.diagnosis, 'Upper respiratory infection');
+    expect(restored.completedVaccinationIds, ['bcg-birth', 'hepb-birth']);
+    expect(restored.additionalVaccinations.single.name, 'Influenza');
+    expect(restored.additionalVaccinations.single.taken, isTrue);
+    expect(restored.familyHistory, 'Asthma');
+    expect(restored.medicalHistoryDetails, 'Previous pneumonia');
+    expect(restored.geneticHistory, 'Beta thalassemia trait');
+    expect(restored.formulaFeeding, 'Standard infant formula, 60 ml');
+    expect(restored.followUpDate, DateTime(2027, 1, 15));
+    expect(restored.visits.single.diagnosis, 'Upper respiratory infection');
+    expect(restored.measurements.single.weight, '8.5');
   });
 
   test('specialty patient data retains its clinic type and assessment', () {

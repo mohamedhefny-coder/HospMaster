@@ -207,6 +207,28 @@ class OfflineSyncStore with WidgetsBindingObserver {
         payload;
   }
 
+  Future<void> cacheSavedRow({
+    required SupabaseClient client,
+    required String service,
+    required String workspaceId,
+    required String table,
+    required Map<String, dynamic> row,
+  }) async {
+    final id = row['id']?.toString();
+    if (id == null || id.isEmpty) return;
+    await _box.put(
+      _rowKey(
+        ownerId: _ownerId(client),
+        service: service,
+        workspaceId: workspaceId,
+        table: table,
+        id: id,
+      ),
+      Map<String, dynamic>.from(row),
+    );
+    await _refreshState();
+  }
+
   Future<void> updateRow({
     required SupabaseClient client,
     required String service,

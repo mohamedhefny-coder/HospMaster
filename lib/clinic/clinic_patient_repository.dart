@@ -4,6 +4,27 @@ import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+String describeClinicPatientStorageError(Object error) {
+  final text = error.toString();
+  if (text.contains('No approved workspace for service service')) {
+    return 'إعداد حفظ العيادات يحتاج تحديثًا في Supabase. '
+        'شغّل supabase/migrations/20261211_fix_clinic_patient_workspace.sql.';
+  }
+  if (text.contains('No approved workspace for service')) {
+    return 'لا توجد مساحة خدمة معتمدة للحساب الحالي. '
+        'تحقق من اعتماد الخدمة في لوحة المدير.';
+  }
+  if (text.contains('PGRST205') || text.contains('clinic_patients')) {
+    return 'جدول clinic_patients غير مهيأ. '
+        'شغّل ملفات إعداد عيادة الأطفال ثم أعد المحاولة.';
+  }
+  if (text.contains('row-level security') || text.contains('42501')) {
+    return 'سياسات الوصول في Supabase ترفض الحفظ. '
+        'تحقق من مساحة الخدمة وسياسات clinic_patients.';
+  }
+  return text;
+}
+
 class ClinicPatientRepository {
   ClinicPatientRepository({SupabaseClient? client}) : _client = client;
 
@@ -47,20 +68,60 @@ class ClinicPatientRepository {
       client,
     ).currentWorkspaceId(service);
     final now = DateTime.now().toUtc();
-    return OfflineSyncStore.instance.saveRow(
-      client: client,
-      service: service,
-      workspaceId: workspaceId,
-      table: _table,
-      row: {
-        'service': service,
-        'patient_name': name,
-        'details': details,
-        ...?(id == null ? null : {'id': id}),
-        'created_at': (createdAt ?? now).toIso8601String(),
-        'updated_at': now.toIso8601String(),
-      },
-    );
+    final row = <String, dynamic>{
+      'service': service,
+      'patient_name': name,
+      'details': details,
+      'created_at': (createdAt ?? now).toIso8601String(),
+      'updated_at': now.toIso8601String(),
+    };
+    try {
+      if (id == null || id.isEmpty) {
+        final saved = await client
+            .from(_table)
+            .insert(row)
+            .select()
+            .single()
+            .timeout(const Duration(seconds: 45));
+        final result = Map<String, dynamic>.from(saved);
+        await OfflineSyncStore.instance.cacheSavedRow(
+          client: client,
+          service: service,
+          workspaceId: workspaceId,
+          table: _table,
+          row: result,
+        );
+        return result;
+      }
+      final saved = await client
+          .from(_table)
+          .update(row)
+          .eq('id', id)
+          .select()
+          .single()
+          .timeout(const Duration(seconds: 45));
+      final result = Map<String, dynamic>.from(saved);
+      await OfflineSyncStore.instance.cacheSavedRow(
+        client: client,
+        service: service,
+        workspaceId: workspaceId,
+        table: _table,
+        row: result,
+      );
+      return result;
+    } catch (error) {
+      if (!OfflineSyncStore.isNetworkError(error)) rethrow;
+      return OfflineSyncStore.instance.saveRow(
+        client: client,
+        service: service,
+        workspaceId: workspaceId,
+        table: _table,
+        row: {
+          ...row,
+          ...?(id == null ? null : {'id': id}),
+        },
+      );
+    }
   }
 
   Future<String> uploadPlasticSurgeryPhoto({

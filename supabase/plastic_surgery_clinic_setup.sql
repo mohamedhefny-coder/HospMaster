@@ -52,6 +52,32 @@ create policy "clinic_patients_delete" on public.clinic_patients
 
 drop trigger if exists clinic_patients_assign_workspace
   on public.clinic_patients;
+create or replace function public.assign_insert_workspace()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  service_key text;
+begin
+  if tg_op = 'UPDATE' then
+    new.workspace_id := old.workspace_id;
+    return new;
+  end if;
+
+  if tg_argv[0] = 'department' then
+    service_key := public.surgery_service_for_department(new.department);
+  elsif tg_argv[0] = 'service' then
+    service_key := new.service;
+  else
+    service_key := tg_argv[0];
+  end if;
+  new.workspace_id := public.current_workspace_id(service_key);
+  return new;
+end;
+$$;
+
 create trigger clinic_patients_assign_workspace
   before insert or update on public.clinic_patients
   for each row
@@ -155,3 +181,25 @@ create policy "plastic_surgery_patient_images_all"
   );
 
 notify pgrst, 'reload schema';
+
+-- Allow clinic-specific saved suggestions in custom_field_options.
+alter table public.custom_field_options
+  drop constraint if exists custom_field_options_service_check;
+alter table public.custom_field_options
+  add constraint custom_field_options_service_check
+  check (
+    service in (
+      'general_surgery',
+      'oncology_surgery',
+      'obgyn_clinic',
+      'pediatrics_clinic',
+      'bariatric_surgery_clinic',
+      'internal_medicine_clinic',
+      'nutrition_clinic',
+      'plastic_surgery_clinic',
+      'cardiovascular_clinic',
+      'dermatology_clinic',
+      'neurosurgery_clinic'
+    )
+    or service ~ '^surgery_department_[0-9a-fA-F-]{36}$'
+  );

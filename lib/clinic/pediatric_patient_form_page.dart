@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hospmaster/surgery/custom_field_options.dart';
+
+import 'pediatric_vaccinations.dart';
+import 'pediatric_vaccination_tabs.dart';
+import 'pediatric_formula_catalog.dart';
 
 const _sky = Color(0xFF1E88E5);
 const _skyDark = Color(0xFF0F5FA8);
@@ -11,6 +16,68 @@ const _line = Color(0xFFCFE3F6);
 
 enum PediatricVaccinationStatus { unknown, upToDate, needsReview }
 
+class PediatricVisitRecord {
+  const PediatricVisitRecord({
+    required this.date,
+    this.reason = '',
+    this.complaint = '',
+    this.diagnosis = '',
+  });
+
+  final DateTime date;
+  final String reason;
+  final String complaint;
+  final String diagnosis;
+
+  factory PediatricVisitRecord.fromJson(Map<String, dynamic> json) =>
+      PediatricVisitRecord(
+        date:
+            DateTime.tryParse(json['date']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        reason: json['reason']?.toString() ?? '',
+        complaint: json['complaint']?.toString() ?? '',
+        diagnosis: json['diagnosis']?.toString() ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+    'date': date.toIso8601String(),
+    'reason': reason,
+    'complaint': complaint,
+    'diagnosis': diagnosis,
+  };
+}
+
+class PediatricMeasurementRecord {
+  const PediatricMeasurementRecord({
+    required this.date,
+    this.weight = '',
+    this.height = '',
+    this.headCircumference = '',
+  });
+
+  final DateTime date;
+  final String weight;
+  final String height;
+  final String headCircumference;
+
+  factory PediatricMeasurementRecord.fromJson(Map<String, dynamic> json) =>
+      PediatricMeasurementRecord(
+        date:
+            DateTime.tryParse(json['date']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        weight: json['weight']?.toString() ?? '',
+        height: json['height']?.toString() ?? '',
+        headCircumference: json['head_circumference']?.toString() ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+    'date': date.toIso8601String(),
+    'weight': weight,
+    'height': height,
+    'head_circumference': headCircumference,
+  };
+}
+
 class PediatricPatient {
   const PediatricPatient({
     required this.name,
@@ -18,10 +85,11 @@ class PediatricPatient {
     this.createdAt,
     this.isBoy = true,
     this.birthDate,
-    this.guardian = '',
     this.phone = '',
+    this.whatsapp = '',
     this.reasons = const [],
     this.complaint = '',
+    this.diagnosis = '',
     this.weight = '',
     this.height = '',
     this.headCircumference = '',
@@ -30,12 +98,21 @@ class PediatricPatient {
     this.preterm = false,
     this.birthWeight = '',
     this.feeding = '',
+    this.formulaFeeding = '',
     this.vaccinationStatus = PediatricVaccinationStatus.unknown,
+    this.completedVaccinationIds = const [],
+    this.additionalVaccinations = const [],
+    this.visits = const [],
+    this.measurements = const [],
     this.history = const [],
+    this.medicalHistoryDetails = '',
+    this.familyHistory = '',
+    this.geneticHistory = '',
     this.allergies = '',
     this.currentMedications = '',
     this.developmentNotes = '',
     this.notes = '',
+    this.followUpDate,
   });
 
   final String? id;
@@ -43,10 +120,11 @@ class PediatricPatient {
   final String name;
   final bool isBoy;
   final DateTime? birthDate;
-  final String guardian;
   final String phone;
+  final String whatsapp;
   final List<String> reasons;
   final String complaint;
+  final String diagnosis;
   final String weight;
   final String height;
   final String headCircumference;
@@ -55,12 +133,21 @@ class PediatricPatient {
   final bool preterm;
   final String birthWeight;
   final String feeding;
+  final String formulaFeeding;
   final PediatricVaccinationStatus vaccinationStatus;
+  final List<String> completedVaccinationIds;
+  final List<PediatricAdditionalVaccination> additionalVaccinations;
+  final List<PediatricVisitRecord> visits;
+  final List<PediatricMeasurementRecord> measurements;
   final List<String> history;
+  final String medicalHistoryDetails;
+  final String familyHistory;
+  final String geneticHistory;
   final String allergies;
   final String currentMedications;
   final String developmentNotes;
   final String notes;
+  final DateTime? followUpDate;
 
   factory PediatricPatient.fromJson(Map<String, dynamic> row) {
     final details = row['details'] is Map
@@ -72,12 +159,13 @@ class PediatricPatient {
       name: row['patient_name'] as String? ?? details['name'] as String? ?? '',
       isBoy: details['is_boy'] as bool? ?? true,
       birthDate: DateTime.tryParse(details['birth_date']?.toString() ?? ''),
-      guardian: details['guardian'] as String? ?? '',
       phone: details['phone'] as String? ?? '',
+      whatsapp: details['whatsapp'] as String? ?? '',
       reasons: (details['reasons'] as List? ?? const [])
           .whereType<String>()
           .toList(),
       complaint: details['complaint'] as String? ?? '',
+      diagnosis: details['diagnosis'] as String? ?? '',
       weight: details['weight'] as String? ?? '',
       height: details['height'] as String? ?? '',
       headCircumference: details['head_circumference'] as String? ?? '',
@@ -86,27 +174,64 @@ class PediatricPatient {
       preterm: details['preterm'] as bool? ?? false,
       birthWeight: details['birth_weight'] as String? ?? '',
       feeding: details['feeding'] as String? ?? '',
+      formulaFeeding: details['formula_feeding'] as String? ?? '',
       vaccinationStatus: PediatricVaccinationStatus.values.firstWhere(
         (status) => status.name == details['vaccination_status'],
         orElse: () => PediatricVaccinationStatus.unknown,
       ),
+      completedVaccinationIds:
+          (details['completed_vaccination_ids'] as List? ?? const [])
+              .whereType<String>()
+              .toList(),
+      additionalVaccinations:
+          (details['additional_vaccinations'] as List? ?? const [])
+              .whereType<Map>()
+              .map(
+                (entry) => PediatricAdditionalVaccination.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .toList(),
+      visits: (details['visits'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                PediatricVisitRecord.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(),
+      measurements: (details['measurements'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (entry) => PediatricMeasurementRecord.fromJson(
+              Map<String, dynamic>.from(entry),
+            ),
+          )
+          .toList(),
       history: (details['history'] as List? ?? const [])
           .whereType<String>()
           .toList(),
+      medicalHistoryDetails:
+          details['medical_history_details'] as String? ?? '',
+      familyHistory: details['family_history'] as String? ?? '',
+      geneticHistory: details['genetic_history'] as String? ?? '',
       allergies: details['allergies'] as String? ?? '',
       currentMedications: details['current_medications'] as String? ?? '',
       developmentNotes: details['development_notes'] as String? ?? '',
       notes: details['notes'] as String? ?? '',
+      followUpDate: DateTime.tryParse(
+        details['follow_up_date']?.toString() ?? '',
+      ),
     );
   }
 
   Map<String, dynamic> toJson() => {
     'is_boy': isBoy,
     'birth_date': birthDate?.toIso8601String(),
-    'guardian': guardian,
     'phone': phone,
+    'whatsapp': whatsapp,
     'reasons': reasons,
     'complaint': complaint,
+    'diagnosis': diagnosis,
     'weight': weight,
     'height': height,
     'head_circumference': headCircumference,
@@ -115,12 +240,23 @@ class PediatricPatient {
     'preterm': preterm,
     'birth_weight': birthWeight,
     'feeding': feeding,
+    'formula_feeding': formulaFeeding,
     'vaccination_status': vaccinationStatus.name,
+    'completed_vaccination_ids': completedVaccinationIds,
+    'additional_vaccinations': additionalVaccinations
+        .map((entry) => entry.toJson())
+        .toList(),
+    'visits': visits.map((entry) => entry.toJson()).toList(),
+    'measurements': measurements.map((entry) => entry.toJson()).toList(),
     'history': history,
+    'medical_history_details': medicalHistoryDetails,
+    'family_history': familyHistory,
+    'genetic_history': geneticHistory,
     'allergies': allergies,
     'current_medications': currentMedications,
     'development_notes': developmentNotes,
     'notes': notes,
+    'follow_up_date': followUpDate?.toIso8601String(),
   };
 
   /// Age as (years, months, days) calendar difference from [birthDate].
@@ -147,9 +283,14 @@ class PediatricPatient {
 /// Full-screen intake form for a new pediatric patient.
 /// Pops with a [PediatricPatient] when saved.
 class PediatricPatientFormPage extends StatefulWidget {
-  const PediatricPatientFormPage({super.key, this.isArabic = true});
+  const PediatricPatientFormPage({
+    super.key,
+    this.isArabic = true,
+    this.patient,
+  });
 
   final bool isArabic;
+  final PediatricPatient? patient;
 
   @override
   State<PediatricPatientFormPage> createState() =>
@@ -184,12 +325,24 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     (Icons.blender_outlined, 'مختلطة', 'Mixed'),
     (Icons.rice_bowl_outlined, 'أكل عادي', 'Solid food'),
   ];
+  static const _optionService = 'pediatrics_clinic';
+  static const _complaintOptions = 'pediatric_complaints';
+  static const _diagnosisOptions = 'pediatric_diagnoses';
+  static const _formulaOptions = 'pediatric_formula_feedings';
+  static const _medicalHistoryOptions = 'pediatric_medical_history';
+  static const _familyHistoryOptions = 'pediatric_family_history';
+  static const _geneticHistoryOptions = 'pediatric_genetic_history';
 
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
-  final _guardian = TextEditingController();
   final _phone = TextEditingController();
+  final _whatsapp = TextEditingController();
+  final _ageYears = TextEditingController();
+  final _ageMonths = TextEditingController();
+  final _ageDays = TextEditingController();
+  bool _ageOpen = false;
   final _complaint = TextEditingController();
+  final _diagnosis = TextEditingController();
   final _weight = TextEditingController();
   final _height = TextEditingController();
   final _head = TextEditingController();
@@ -198,10 +351,20 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
   final _allergies = TextEditingController();
   final _medications = TextEditingController();
   final _development = TextEditingController();
+  final _medicalHistoryDetails = TextEditingController();
+  final _familyHistory = TextEditingController();
+  final _geneticHistory = TextEditingController();
   final _notes = TextEditingController();
+  final _formulaFeeding = TextEditingController();
+  final FocusNode _complaintFocus = FocusNode();
+  final FocusNode _diagnosisFocus = FocusNode();
+  final FocusNode _medicalHistoryFocus = FocusNode();
+  final FocusNode _familyHistoryFocus = FocusNode();
+  final FocusNode _geneticHistoryFocus = FocusNode();
 
   bool? _isBoy;
   DateTime? _birthDate;
+  DateTime? _followUpDate;
   final Set<int> _selectedReasons = {};
   final Set<int> _selectedHistory = {};
   bool _cSection = false;
@@ -209,6 +372,8 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
   int? _feedingIndex;
   PediatricVaccinationStatus _vaccinationStatus =
       PediatricVaccinationStatus.unknown;
+  Set<String> _completedVaccinationIds = {};
+  final List<PediatricAdditionalVaccination> _additionalVaccinations = [];
 
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
@@ -216,18 +381,121 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
   @override
   void initState() {
     super.initState();
-    for (final c in [_weight, _height]) {
+    CustomFieldOptions.instance.load(_optionService).then((_) {
+      if (mounted) setState(() {});
+    });
+    final patient = widget.patient;
+    if (patient != null) {
+      _name.text = patient.name;
+      _phone.text = patient.phone;
+      _whatsapp.text = patient.whatsapp;
+      _complaint.text = patient.complaint;
+      _diagnosis.text = patient.diagnosis;
+      _weight.text = patient.weight;
+      _height.text = patient.height;
+      _head.text = patient.headCircumference;
+      _temp.text = patient.temperature;
+      _birthWeight.text = patient.birthWeight;
+      _allergies.text = patient.allergies;
+      _medications.text = patient.currentMedications;
+      _development.text = patient.developmentNotes;
+      _medicalHistoryDetails.text = patient.medicalHistoryDetails;
+      _familyHistory.text = patient.familyHistory;
+      _geneticHistory.text = patient.geneticHistory;
+      _notes.text = patient.notes;
+      _formulaFeeding.text = detailsFormulaFeeding(patient);
+      _isBoy = patient.isBoy;
+      _birthDate = patient.birthDate;
+      _followUpDate = patient.followUpDate;
+      final age = patient.age();
+      if (age != null) {
+        _ageYears.text = age.$1.toString();
+        _ageMonths.text = age.$2.toString();
+        _ageDays.text = age.$3.toString();
+      }
+      _selectedReasons.addAll(
+        patient.reasons
+            .map((reason) => _reasons.indexWhere((entry) => entry.$2 == reason))
+            .where((index) => index >= 0),
+      );
+      _selectedHistory.addAll(
+        patient.history
+            .map(
+              (history) => _history.indexWhere((entry) => entry.$2 == history),
+            )
+            .where((index) => index >= 0),
+      );
+      _cSection = patient.birthType == 'C-section';
+      _preterm = patient.preterm;
+      final feedingIndex = _feeding.indexWhere(
+        (entry) => entry.$3 == patient.feeding,
+      );
+      if (feedingIndex >= 0) _feedingIndex = feedingIndex;
+      _vaccinationStatus = patient.vaccinationStatus;
+      _completedVaccinationIds = patient.completedVaccinationIds.toSet();
+      _additionalVaccinations.addAll(patient.additionalVaccinations);
+    }
+    for (final c in [_weight, _height, _head]) {
       c.addListener(() => setState(() {}));
     }
+    for (final c in [_complaint, _diagnosis]) {
+      c.addListener(() => setState(() {}));
+    }
+    for (final c in [_ageYears, _ageMonths, _ageDays]) {
+      c.addListener(_ageChanged);
+    }
+  }
+
+  String detailsFormulaFeeding(PediatricPatient patient) =>
+      patient.formulaFeeding;
+
+  void _ageChanged() {
+    final y = int.tryParse(_ageYears.text) ?? 0;
+    final m = int.tryParse(_ageMonths.text) ?? 0;
+    final d = int.tryParse(_ageDays.text) ?? 0;
+    setState(() {
+      if (y == 0 && m == 0 && d == 0) {
+        _birthDate = null;
+        return;
+      }
+      final now = DateTime.now();
+      final first = DateTime(now.year, now.month - y * 12 - m, 1);
+      final lastDay = DateTime(first.year, first.month + 1, 0).day;
+      _birthDate = DateTime(
+        first.year,
+        first.month,
+        now.day > lastDay ? lastDay : now.day,
+      ).subtract(Duration(days: d));
+    });
+  }
+
+  String get _ageSummary {
+    final y = int.tryParse(_ageYears.text) ?? 0;
+    final m = int.tryParse(_ageMonths.text) ?? 0;
+    final d = int.tryParse(_ageDays.text) ?? 0;
+    if (y == 0 && m == 0 && d == 0) {
+      return tr('اضغط لإدخال العمر', 'Tap to enter age');
+    }
+    return '$y Years  $m Months  $d Days';
+  }
+
+  double? get _ageMonthsValue {
+    final age = PediatricPatient(name: '', birthDate: _birthDate).age();
+    if (age == null) return null;
+    return age.$1 * 12 + age.$2 + age.$3 / 30.4;
   }
 
   @override
   void dispose() {
     for (final c in [
       _name,
-      _guardian,
       _phone,
+      _whatsapp,
+      _ageYears,
+      _ageMonths,
+      _ageDays,
       _complaint,
+      _diagnosis,
       _weight,
       _height,
       _head,
@@ -236,40 +504,116 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       _allergies,
       _medications,
       _development,
+      _medicalHistoryDetails,
+      _familyHistory,
+      _geneticHistory,
       _notes,
+      _formulaFeeding,
     ]) {
       c.dispose();
     }
+    _complaintFocus.dispose();
+    _diagnosisFocus.dispose();
+    _medicalHistoryFocus.dispose();
+    _familyHistoryFocus.dispose();
+    _geneticHistoryFocus.dispose();
     super.dispose();
   }
 
-  PediatricPatient _build() => PediatricPatient(
-    name: _name.text.trim(),
-    isBoy: _isBoy ?? true,
-    birthDate: _birthDate,
-    guardian: _guardian.text.trim(),
-    phone: _phone.text.trim(),
-    reasons: [
+  PediatricPatient _build() {
+    final reasons = [
       for (final i in _selectedReasons.toList()..sort()) _reasons[i].$2,
-    ],
-    complaint: _complaint.text.trim(),
-    weight: _weight.text.trim(),
-    height: _height.text.trim(),
-    headCircumference: _head.text.trim(),
-    temperature: _temp.text.trim(),
-    birthType: _cSection ? 'C-section' : 'Normal',
-    preterm: _preterm,
-    birthWeight: _birthWeight.text.trim(),
-    feeding: _feedingIndex == null ? '' : _feeding[_feedingIndex!].$3,
-    vaccinationStatus: _vaccinationStatus,
-    history: [
-      for (final i in _selectedHistory.toList()..sort()) _history[i].$2,
-    ],
-    allergies: _allergies.text.trim(),
-    currentMedications: _medications.text.trim(),
-    developmentNotes: _development.text.trim(),
-    notes: _notes.text.trim(),
-  );
+    ];
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final complaint = _complaint.text.trim();
+    final diagnosis = _diagnosis.text.trim();
+    final visits = [...?widget.patient?.visits];
+    if (reasons.isNotEmpty || complaint.isNotEmpty || diagnosis.isNotEmpty) {
+      final alreadyRecorded = visits.any(
+        (visit) =>
+            visit.date.year == today.year &&
+            visit.date.month == today.month &&
+            visit.date.day == today.day &&
+            visit.complaint == complaint &&
+            visit.diagnosis == diagnosis,
+      );
+      if (!alreadyRecorded) {
+        visits.add(
+          PediatricVisitRecord(
+            date: now,
+            reason: reasons.join(' · '),
+            complaint: complaint,
+            diagnosis: diagnosis,
+          ),
+        );
+      }
+    }
+    final measurements = [...?widget.patient?.measurements];
+    final weight = _weight.text.trim();
+    final height = _height.text.trim();
+    final head = _head.text.trim();
+    if (weight.isNotEmpty || height.isNotEmpty || head.isNotEmpty) {
+      final alreadyRecorded = measurements.any(
+        (measurement) =>
+            measurement.date.year == today.year &&
+            measurement.date.month == today.month &&
+            measurement.date.day == today.day &&
+            measurement.weight == weight &&
+            measurement.height == height &&
+            measurement.headCircumference == head,
+      );
+      if (!alreadyRecorded) {
+        measurements.add(
+          PediatricMeasurementRecord(
+            date: now,
+            weight: weight,
+            height: height,
+            headCircumference: head,
+          ),
+        );
+      }
+    }
+    return PediatricPatient(
+      id: widget.patient?.id,
+      createdAt: widget.patient?.createdAt,
+      name: _name.text.trim(),
+      isBoy: _isBoy ?? true,
+      birthDate: _birthDate,
+      phone: _phone.text.trim(),
+      whatsapp: _whatsapp.text.trim(),
+      reasons: reasons,
+      complaint: complaint,
+      diagnosis: diagnosis,
+      weight: weight,
+      height: height,
+      headCircumference: head,
+      temperature: _temp.text.trim(),
+      birthType: _cSection ? 'C-section' : 'Normal',
+      preterm: _preterm,
+      birthWeight: _birthWeight.text.trim(),
+      feeding: _feedingIndex == null ? '' : _feeding[_feedingIndex!].$3,
+      vaccinationStatus: _vaccinationStatus,
+      completedVaccinationIds: _completedVaccinationIds.toList()..sort(),
+      additionalVaccinations: _additionalVaccinations,
+      visits: visits,
+      measurements: measurements,
+      history: [
+        for (final i in _selectedHistory.toList()..sort()) _history[i].$2,
+      ],
+      medicalHistoryDetails: _medicalHistoryDetails.text.trim(),
+      familyHistory: _familyHistory.text.trim(),
+      geneticHistory: _geneticHistory.text.trim(),
+      allergies: _allergies.text.trim(),
+      currentMedications: _medications.text.trim(),
+      developmentNotes: _development.text.trim(),
+      notes: _notes.text.trim(),
+      followUpDate: _followUpDate,
+      formulaFeeding: _feedingIndex == 1 || _feedingIndex == 2
+          ? _formulaFeeding.text.trim()
+          : '',
+    );
+  }
 
   void _save() {
     if (!_formKey.currentState!.validate()) {
@@ -284,22 +628,312 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       );
       return;
     }
+    _rememberOption(_complaintOptions, _complaint.text);
+    _rememberOption(_diagnosisOptions, _diagnosis.text);
+    if (_feedingIndex == 1 || _feedingIndex == 2) {
+      _rememberOption(_formulaOptions, _formulaFeeding.text);
+    }
+    _rememberOption(_medicalHistoryOptions, _medicalHistoryDetails.text);
+    _rememberOption(_familyHistoryOptions, _familyHistory.text);
+    _rememberOption(_geneticHistoryOptions, _geneticHistory.text);
     Navigator.of(context).pop(_build());
   }
 
-  Future<void> _pickBirthDate() async {
+  void _rememberOption(String field, String value) {
+    final parts = value
+        .split(RegExp(r'[,\n،]'))
+        .map((part) => part.trim())
+        .where((part) => part.length > 1);
+    for (final part in parts) {
+      CustomFieldOptions.instance.add(_optionService, field, part);
+    }
+  }
+
+  Future<void> _pickFollowUpDate() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: _birthDate ?? now,
-      firstDate: DateTime(now.year - 18),
-      lastDate: now,
+      initialDate: _followUpDate ?? now.add(const Duration(days: 7)),
+      firstDate: now,
+      lastDate: DateTime(now.year + 3),
     );
-    if (picked != null) setState(() => _birthDate = picked);
+    if (picked != null) setState(() => _followUpDate = picked);
   }
 
-  String _date(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  String _formatDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+  Future<void> _addAdditionalVaccination() async {
+    final name = TextEditingController();
+    final when = TextEditingController();
+    final notes = TextEditingController();
+    var taken = false;
+    final result = await showDialog<PediatricAdditionalVaccination>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(tr('تطعيم إضافي', 'Additional vaccine')),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: name,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: tr('اسم التطعيم *', 'Vaccine name *'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: when,
+                    decoration: InputDecoration(
+                      labelText: tr('التاريخ أو العمر', 'Date or age'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notes,
+                    decoration: InputDecoration(
+                      labelText: tr('ملاحظات', 'Notes'),
+                    ),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: taken,
+                    onChanged: (value) =>
+                        setDialogState(() => taken = value ?? false),
+                    title: Text(tr('تم أخذ التطعيم', 'Vaccine completed')),
+                    controlAffinity: ListTileControlAffinity.leading,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('إلغاء', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () {
+                final vaccineName = name.text.trim();
+                if (vaccineName.isEmpty) return;
+                Navigator.pop(
+                  context,
+                  PediatricAdditionalVaccination(
+                    name: vaccineName,
+                    when: when.text.trim(),
+                    taken: taken,
+                    notes: notes.text.trim(),
+                  ),
+                );
+              },
+              child: Text(tr('إضافة', 'Add')),
+            ),
+          ],
+        ),
+      ),
+    );
+    name.dispose();
+    when.dispose();
+    notes.dispose();
+    if (result != null && mounted) {
+      setState(() => _additionalVaccinations.add(result));
+    }
+  }
+
+  Widget _additionalVaccinationRow(int index) {
+    final vaccine = _additionalVaccinations[index];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: vaccine.taken ? const Color(0xFFF0FAF3) : Colors.white,
+        border: Border.all(color: _line),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Checkbox(
+            value: vaccine.taken,
+            onChanged: (value) => setState(
+              () => _additionalVaccinations[index] = vaccine.copyWith(
+                taken: value,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  vaccine.nameEn.isEmpty
+                      ? vaccine.name
+                      : '${vaccine.name} · ${vaccine.nameEn}',
+                  style: const TextStyle(
+                    color: _ink,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (vaccine.when.isNotEmpty || vaccine.notes.isNotEmpty)
+                  Text(
+                    [
+                      vaccine.when,
+                      vaccine.notes,
+                    ].where((value) => value.isNotEmpty).join(' · '),
+                    style: const TextStyle(color: _muted, fontSize: 11),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: tr('حذف', 'Remove'),
+            onPressed: () =>
+                setState(() => _additionalVaccinations.removeAt(index)),
+            icon: const Icon(Icons.delete_outline_rounded, color: Colors.red),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _possibleAdditionalVaccinesTable() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Table(
+        columnWidths: const {
+          0: FlexColumnWidth(2),
+          1: FlexColumnWidth(1.25),
+          2: FixedColumnWidth(48),
+        },
+        border: TableBorder.all(color: _line),
+        children: [
+          TableRow(
+            decoration: const BoxDecoration(color: _tint),
+            children: [
+              _tableCell('التطعيم الإضافي · Additional vaccine', header: true),
+              _tableCell('العمر المقترح · Suggested age', header: true),
+              _tableCell('إضافة · Add', header: true, center: true),
+            ],
+          ),
+          for (final option in additionalVaccineOptions)
+            TableRow(
+              children: [
+                _tableCell('${option.nameAr}\n${option.nameEn}'),
+                _tableCell(option.suggestedAge),
+                IconButton(
+                  tooltip: tr('إضافة التطعيم', 'Add vaccine'),
+                  onPressed:
+                      _additionalVaccinations.any(
+                        (vaccine) =>
+                            vaccine.name == option.nameAr ||
+                            vaccine.nameEn == option.nameEn,
+                      )
+                      ? null
+                      : () => setState(
+                          () => _additionalVaccinations.add(
+                            PediatricAdditionalVaccination(
+                              name: option.nameAr,
+                              nameEn: option.nameEn,
+                              when: option.suggestedAge,
+                            ),
+                          ),
+                        ),
+                  icon: const Icon(Icons.add_circle_outline_rounded),
+                  color: _sky,
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tableCell(String text, {bool header = false, bool center = false}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+        child: Text(
+          text,
+          textAlign: center ? TextAlign.center : TextAlign.start,
+          style: TextStyle(
+            color: header ? _skyDark : _ink,
+            fontSize: header ? 10 : 10.5,
+            fontWeight: header ? FontWeight.w900 : FontWeight.w600,
+            height: 1.3,
+          ),
+        ),
+      );
+
+  Widget _ageField() {
+    Widget box(TextEditingController c, String label) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: TextField(
+          controller: c,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(2),
+          ],
+          decoration: _decoration(label, Icons.numbers_rounded),
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: () => setState(() => _ageOpen = !_ageOpen),
+          borderRadius: BorderRadius.circular(14),
+          child: InputDecorator(
+            decoration: _decoration(tr('العمر', 'Age'), Icons.cake_outlined),
+            child: Text(
+              _ageSummary,
+              style: TextStyle(
+                color: _birthDate == null ? _muted : _ink,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeInOut,
+          alignment: Alignment.topCenter,
+          child: _ageOpen
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(
+                    children: [
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Row(
+                          children: [
+                            box(_ageYears, 'Years'),
+                            box(_ageMonths, 'Months'),
+                            box(_ageDays, 'Days'),
+                          ],
+                        ),
+                      ),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TextButton.icon(
+                          onPressed: () => setState(() => _ageOpen = false),
+                          icon: const Icon(Icons.check_rounded),
+                          label: Text(tr('تم', 'Done')),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -321,7 +955,9 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
             ),
           ),
           title: Text(
-            tr('ملف طفل جديد', 'New child file'),
+            widget.patient == null
+                ? tr('ملف طفل جديد', 'New child file')
+                : tr('تعديل ملف الطفل', 'Edit child file'),
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
         ),
@@ -367,40 +1003,23 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                           ),
                         ],
                       ),
-                      InkWell(
-                        onTap: _pickBirthDate,
-                        borderRadius: BorderRadius.circular(14),
-                        child: InputDecorator(
-                          decoration: _decoration(
-                            tr('تاريخ الميلاد', 'Date of birth'),
-                            Icons.cake_outlined,
-                          ),
-                          child: Text(
-                            _birthDate == null
-                                ? tr('اختر التاريخ', 'Select date')
-                                : _date(_birthDate!),
-                            style: TextStyle(
-                              color: _birthDate == null ? _muted : _ink,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
+                      _ageField(),
                       Row(
                         children: [
-                          Expanded(
-                            child: _field(
-                              _guardian,
-                              tr('اسم ولي الأمر', 'Guardian name'),
-                              Icons.family_restroom_rounded,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
                           Expanded(
                             child: _field(
                               _phone,
                               tr('رقم الهاتف', 'Phone'),
                               Icons.phone_outlined,
+                              keyboard: TextInputType.phone,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _field(
+                              _whatsapp,
+                              tr('رقم واتساب', 'WhatsApp number'),
+                              Icons.chat_outlined,
                               keyboard: TextInputType.phone,
                             ),
                           ),
@@ -428,11 +1047,19 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                             ),
                         ],
                       ),
-                      _field(
+                      _suggestField(
                         _complaint,
+                        _complaintFocus,
+                        _complaintOptions,
                         tr('الشكوى بالتفصيل', 'Complaint details'),
                         Icons.notes_rounded,
-                        lines: 2,
+                      ),
+                      _suggestField(
+                        _diagnosis,
+                        _diagnosisFocus,
+                        _diagnosisOptions,
+                        tr('التشخيص', 'Diagnosis'),
+                        Icons.assignment_turned_in_outlined,
                       ),
                     ],
                   ),
@@ -513,14 +1140,13 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                             _feedingTile(i),
                         ],
                       ),
+                      if (_feedingIndex == 1 || _feedingIndex == 2)
+                        _formulaPicker(),
                     ],
                   ),
                   _section(
                     Icons.vaccines_outlined,
-                    tr(
-                      'التطعيمات والتاريخ المرضي',
-                      'Vaccines & medical history',
-                    ),
+                    tr('التطعيمات', 'Vaccinations'),
                     [
                       _caption(tr('حالة التطعيمات', 'Vaccination status')),
                       Wrap(
@@ -559,6 +1185,87 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                           ),
                         ],
                       ),
+                      PediatricVaccinationTabs(
+                        isArabic: _ar,
+                        basic: PediatricVaccinationSchedule(
+                          completedIds: _completedVaccinationIds,
+                          isArabic: _ar,
+                          onChanged: (value) {
+                            setState(() {
+                              _completedVaccinationIds = value;
+                              _vaccinationStatus =
+                                  value.length == whoVaccineSchedule.length
+                                  ? PediatricVaccinationStatus.upToDate
+                                  : value.isEmpty
+                                  ? PediatricVaccinationStatus.unknown
+                                  : PediatricVaccinationStatus.needsReview;
+                            });
+                          },
+                        ),
+                        additional: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_additionalVaccinations.isEmpty)
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: _tint,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  tr(
+                                    'لا توجد تطعيمات إضافية مسجلة.',
+                                    'No additional vaccines recorded.',
+                                  ),
+                                  style: const TextStyle(
+                                    color: _muted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ExpansionTile(
+                              key: const Key('possible-additional-vaccines'),
+                              tilePadding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              title: Text(
+                                tr(
+                                  'التطعيمات الإضافية الممكنة · افتح الجدول',
+                                  'Possible additional vaccines · Open table',
+                                ),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              children: [_possibleAdditionalVaccinesTable()],
+                            ),
+                            for (
+                              var i = 0;
+                              i < _additionalVaccinations.length;
+                              i++
+                            )
+                              _additionalVaccinationRow(i),
+                            OutlinedButton.icon(
+                              onPressed: _addAdditionalVaccination,
+                              icon: const Icon(Icons.add_rounded),
+                              label: Text(
+                                tr(
+                                  'إضافة تطعيم إضافي',
+                                  'Add additional vaccine',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  _section(
+                    Icons.history_edu_rounded,
+                    tr('التاريخ المرضي والعائلي', 'Medical & family history'),
+                    [
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -574,6 +1281,30 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                               ),
                             ),
                         ],
+                      ),
+                      _suggestField(
+                        _medicalHistoryDetails,
+                        _medicalHistoryFocus,
+                        _medicalHistoryOptions,
+                        tr('تفاصيل التاريخ المرضي', 'Medical history details'),
+                        Icons.medical_information_outlined,
+                      ),
+                      _suggestField(
+                        _familyHistory,
+                        _familyHistoryFocus,
+                        _familyHistoryOptions,
+                        tr('التاريخ المرضي للعائلة', 'Family medical history'),
+                        Icons.family_restroom_rounded,
+                      ),
+                      _suggestField(
+                        _geneticHistory,
+                        _geneticHistoryFocus,
+                        _geneticHistoryOptions,
+                        tr(
+                          'التاريخ الوراثي/الجيني',
+                          'Genetic / inherited conditions',
+                        ),
+                        Icons.biotech_outlined,
                       ),
                       _field(
                         _notes,
@@ -615,6 +1346,43 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                         tr(
                           'اقتراح توثيقي: سجّل الحساسية والأدوية الحالية، وراجع حالة التطعيمات ومؤشرات النمو حسب العمر والجنس.',
                           'Documentation tip: record allergies and current medicines, and review immunizations and growth using age- and sex-appropriate standards.',
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _pickFollowUpDate,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InputDecorator(
+                          decoration: _decoration(
+                            tr('موعد المراجعة القادمة', 'Next follow-up'),
+                            Icons.event_available_outlined,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _followUpDate == null
+                                      ? tr('اختياري', 'Optional')
+                                      : _formatDate(_followUpDate!),
+                                  style: TextStyle(
+                                    color: _followUpDate == null
+                                        ? _muted
+                                        : _ink,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              if (_followUpDate != null)
+                                IconButton(
+                                  tooltip: tr('مسح الموعد', 'Clear date'),
+                                  onPressed: () =>
+                                      setState(() => _followUpDate = null),
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -866,10 +1634,12 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     bool decimal = false,
     bool required = false,
     Key? fieldKey,
+    FocusNode? focusNode,
   }) {
     return TextFormField(
       key: fieldKey,
       controller: controller,
+      focusNode: focusNode,
       keyboardType: decimal
           ? const TextInputType.numberWithOptions(decimal: true)
           : keyboard,
@@ -885,6 +1655,239 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                 : null
           : null,
     );
+  }
+
+  Widget _suggestField(
+    TextEditingController controller,
+    FocusNode focusNode,
+    String field,
+    String label,
+    IconData icon,
+  ) {
+    return RawAutocomplete<String>(
+      textEditingController: controller,
+      focusNode: focusNode,
+      displayStringForOption: (option) => option,
+      optionsBuilder: (value) {
+        final token = value.text.trim().toLowerCase();
+        if (token.isEmpty) return const Iterable<String>.empty();
+        return CustomFieldOptions.instance
+            .of(_optionService, field)
+            .where(
+              (option) =>
+                  option.toLowerCase() != token &&
+                  option.toLowerCase().contains(token),
+            )
+            .take(6);
+      },
+      fieldViewBuilder: (context, textController, node, onFieldSubmitted) =>
+          _field(textController, label, icon, lines: 2, focusNode: node),
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(14),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220, maxWidth: 340),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [
+                for (final option in options)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(
+                      Icons.history_rounded,
+                      size: 18,
+                      color: _sky,
+                    ),
+                    title: Text(option),
+                    onTap: () => onSelected(option),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _formulaPicker() {
+    final candidates = formulaOptionsFor(
+      ageMonths: _ageMonthsValue,
+      complaint: _complaint.text,
+      diagnosis: _diagnosis.text,
+    );
+    final custom = CustomFieldOptions.instance.of(
+      _optionService,
+      _formulaOptions,
+    );
+    final names = <String>{
+      for (final option in candidates) option.name,
+      ...custom,
+    }.toList();
+    if (_formulaFeeding.text.trim().isNotEmpty &&
+        !names.contains(_formulaFeeding.text.trim())) {
+      names.add(_formulaFeeding.text.trim());
+    }
+    final selected = egyptianFormulaCatalog
+        .where((option) => option.name == _formulaFeeding.text.trim())
+        .firstOrNull;
+    final selectedNote = selected?.note ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: DropdownMenu<String>(
+                key: ValueKey(names.length),
+                controller: _formulaFeeding,
+                requestFocusOnTap: true,
+                enableFilter: true,
+                initialSelection: names.contains(_formulaFeeding.text.trim())
+                    ? _formulaFeeding.text.trim()
+                    : null,
+                width: double.infinity,
+                leadingIcon: const Icon(Icons.local_drink_outlined),
+                label: Text(tr('لبن الأطفال الصناعي', 'Infant formula')),
+                dropdownMenuEntries: [
+                  for (final name in names)
+                    DropdownMenuEntry<String>(value: name, label: name),
+                ],
+                onSelected: (value) {
+                  if (value == null) return;
+                  setState(() => _formulaFeeding.text = value);
+                },
+                inputDecorationTheme: InputDecorationTheme(
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _line),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _line),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: tr('إضافة لبن جديد', 'Add new formula'),
+              onPressed: _addFormulaOption,
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ],
+        ),
+        if (selected != null || candidates.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: _tint,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tr(
+                    'مرشحات للمراجعة حسب العمر والشكوى/التشخيص',
+                    'Options for review by age and concern/diagnosis',
+                  ),
+                  style: const TextStyle(
+                    color: _skyDark,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final option in candidates.take(6))
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(option.name),
+                        onPressed: () =>
+                            setState(() => _formulaFeeding.text = option.name),
+                      ),
+                  ],
+                ),
+                if (selectedNote.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    tr(
+                      'يحفظ للاستخدام بعد تقييم الطبيب فقط: $selectedNote',
+                      'Record for use after clinician review: $selectedNote',
+                    ),
+                    style: const TextStyle(
+                      color: Color(0xFFB45309),
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  tr(
+                    'القائمة قابلة للإضافة وليست وصفًا علاجيًا؛ يجب التحقق من المتاح حاليًا ومن الملصق الطبي.',
+                    'This editable catalog is not a prescription; verify current availability and product label.',
+                  ),
+                  style: const TextStyle(color: _muted, fontSize: 10),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _addFormulaOption() async {
+    final controller = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('إضافة لبن صناعي', 'Add infant formula')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: tr(
+              'الاسم التجاري ونوع المرحلة',
+              'Commercial name and stage',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () {
+              final text = controller.text.trim();
+              if (text.isNotEmpty) Navigator.pop(context, text);
+            },
+            child: Text(tr('إضافة', 'Add')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null || !mounted) return;
+    await CustomFieldOptions.instance.add(
+      _optionService,
+      _formulaOptions,
+      value,
+    );
+    if (!mounted) return;
+    setState(() => _formulaFeeding.text = value);
   }
 
   Widget _caption(String text) => Text(
