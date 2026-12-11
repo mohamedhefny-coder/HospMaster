@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
 import 'package:hospmaster/clinic/pediatric_patient_profile_page.dart';
 import 'package:hospmaster/clinic/pediatric_formula_catalog.dart';
+import 'package:hospmaster/clinic/pediatric_vaccinations.dart';
 
 void main() {
   test(
@@ -17,6 +18,10 @@ void main() {
       expect(options.every((option) => option.minMonths <= 4), isTrue);
     },
   );
+
+  test('vaccine due date follows the recorded birth date', () {
+    expect(vaccineDueDate(DateTime(2026, 1, 31), 6), DateTime(2026, 7, 31));
+  });
 
   testWidgets(
     'pediatric profile shows filled sections and hides empty fields',
@@ -39,7 +44,6 @@ void main() {
 
       expect(find.text('ليان'), findsWidgets);
       expect(find.text('التهاب رئوي'), findsWidgets);
-      expect(find.text('الزيارة الحالية'), findsOneWidget);
       expect(find.text('التواصل'), findsNothing);
       await tester.tap(find.byTooltip('تعديل الملف'));
       expect(editPressed, isTrue);

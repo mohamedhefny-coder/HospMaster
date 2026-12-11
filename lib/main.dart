@@ -7,6 +7,7 @@ import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
 import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
+import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/clinic_patient_repository.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
 import 'package:hospmaster/clinic/pediatric_patient_profile_page.dart';
@@ -3454,6 +3455,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
 
   Widget _pediatricTile(PediatricPatient child) {
     final color = child.isBoy ? _pediatricSky : const Color(0xFFEC5B9A);
+    final deep = child.isBoy
+        ? const Color(0xFF0B3E8A)
+        : const Color(0xFF8E1F59);
     final age = child.age();
     final ageText = age == null
         ? ''
@@ -3476,13 +3480,15 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            Colors.white,
-            color.withValues(alpha: child.isBoy ? 0.055 : 0.07),
-          ],
+          colors: [deep, color, color.withValues(alpha: 0.84)],
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
         ),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.22), width: 1.2),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.18),
+          width: 1.2,
+        ),
         boxShadow: [
           BoxShadow(
             color: color.withValues(alpha: 0.10),
@@ -3517,8 +3523,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   height: 58,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [color, color.withValues(alpha: 0.68)],
+                    color: Colors.white.withValues(alpha: 0.18),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.24),
                     ),
                   ),
                   child: Icon(
@@ -3537,33 +3544,26 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Color(0xFF263E59),
+                          color: Colors.white,
                           fontSize: 16,
                           fontWeight: FontWeight.w900,
                         ),
                       ),
-                      if (child.id != null && child.id!.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          '${tr('رقم الملف', 'File')} #${child.id!.length > 8 ? child.id!.substring(0, 8).toUpperCase() : child.id!.toUpperCase()}',
-                          style: const TextStyle(
-                            color: Color(0xFF8A9AAF),
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
                       if (ageText.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.cake_outlined, size: 14, color: color),
+                            Icon(
+                              Icons.cake_outlined,
+                              size: 14,
+                              color: Colors.white.withValues(alpha: 0.84),
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               ageText,
                               style: TextStyle(
-                                color: color,
+                                color: Colors.white.withValues(alpha: 0.92),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
                               ),
@@ -3578,7 +3578,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: Color(0xFF526A7E),
+                            color: Colors.white,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),
@@ -3591,7 +3591,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                             const Icon(
                               Icons.warning_amber_rounded,
                               size: 14,
-                              color: Color(0xFFD32F2F),
+                              color: Color(0xFFFFE1E1),
                             ),
                             const SizedBox(width: 4),
                             Expanded(
@@ -3616,7 +3616,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                             Icon(
                               Icons.event_available_outlined,
                               size: 14,
-                              color: color,
+                              color: Colors.white.withValues(alpha: 0.90),
                             ),
                             const SizedBox(width: 4),
                             Text(
@@ -3679,19 +3679,31 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                       tooltip: tr('تعديل الملف', 'Edit profile'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _editPediatricPatient(child),
-                      icon: Icon(Icons.edit_outlined, size: 19, color: color),
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        size: 19,
+                        color: Colors.white,
+                      ),
                     ),
+                    if (child.phone.trim().isNotEmpty ||
+                        child.whatsapp.trim().isNotEmpty)
+                      ClinicContactButtons(
+                        phone: child.phone,
+                        whatsApp: child.whatsapp,
+                        size: 31,
+                      ),
+                    const SizedBox(height: 4),
                     Container(
                       width: 30,
                       height: 30,
                       decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.10),
+                        color: Colors.white.withValues(alpha: 0.14),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
                         Icons.arrow_forward_ios_rounded,
                         size: 14,
-                        color: color,
+                        color: Colors.white,
                       ),
                     ),
                   ],

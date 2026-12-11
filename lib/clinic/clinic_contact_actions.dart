@@ -62,9 +62,15 @@ Future<void> _openExternal(
 
 /// Call and WhatsApp buttons using the apps' recognizable brand colors.
 class ClinicContactButtons extends StatelessWidget {
-  const ClinicContactButtons({super.key, required this.phone, this.size = 38});
+  const ClinicContactButtons({
+    super.key,
+    required this.phone,
+    this.whatsApp,
+    this.size = 38,
+  });
 
   final String phone;
+  final String? whatsApp;
   final double size;
 
   @override
@@ -72,27 +78,30 @@ class ClinicContactButtons extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _button(
-          tooltip: 'Call patient',
-          color: _callBlue,
-          icon: Icon(
-            Icons.call_rounded,
-            color: Colors.white,
-            size: size * 0.52,
+        if (phone.trim().isNotEmpty) ...[
+          _button(
+            tooltip: 'Call patient',
+            color: _callBlue,
+            icon: Icon(
+              Icons.call_rounded,
+              color: Colors.white,
+              size: size * 0.52,
+            ),
+            onPressed: () => callPhone(context, phone),
           ),
-          onPressed: () => callPhone(context, phone),
-        ),
-        SizedBox(width: size * 0.22),
-        _button(
-          tooltip: 'WhatsApp',
-          color: _whatsAppGreen,
-          icon: FaIcon(
-            FontAwesomeIcons.whatsapp,
-            color: Colors.white,
-            size: size * 0.58,
+          SizedBox(width: size * 0.22),
+        ],
+        if ((whatsApp ?? phone).trim().isNotEmpty)
+          _button(
+            tooltip: 'WhatsApp',
+            color: _whatsAppGreen,
+            icon: FaIcon(
+              FontAwesomeIcons.whatsapp,
+              color: Colors.white,
+              size: size * 0.58,
+            ),
+            onPressed: () => openWhatsApp(context, whatsApp ?? phone),
           ),
-          onPressed: () => openWhatsApp(context, phone),
-        ),
       ],
     );
   }

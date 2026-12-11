@@ -65,6 +65,41 @@ class PediatricPatientProfileDashboard extends StatelessWidget {
     return null;
   }
 
+  (AdditionalVaccineOption, DateTime?)? get nextAdditionalVaccine {
+    final age = ageMonths;
+    if (age == null) return null;
+    final takenNames = patient.additionalVaccinations
+        .where((vaccine) => vaccine.taken)
+        .map((vaccine) => '${vaccine.name}\n${vaccine.nameEn}'.toLowerCase())
+        .toSet();
+    final options =
+        additionalVaccineOptions
+            .where((option) => option.dueMonths != null)
+            .where(
+              (option) => !takenNames.any(
+                (name) =>
+                    name.contains(option.nameAr.toLowerCase()) ||
+                    name.contains(option.nameEn.toLowerCase()),
+              ),
+            )
+            .toList()
+          ..sort((a, b) => a.dueMonths!.compareTo(b.dueMonths!));
+    AdditionalVaccineOption? selected;
+    for (final option in options) {
+      if (option.dueMonths! >= age - 0.75) {
+        selected = option;
+        break;
+      }
+    }
+    selected ??= options.isEmpty ? null : options.last;
+    if (selected == null) return null;
+    final birthDate = patient.birthDate;
+    return (
+      selected,
+      birthDate == null ? null : vaccineDueDate(birthDate, selected.dueMonths!),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -314,6 +349,8 @@ class PediatricPatientProfileDashboard extends StatelessWidget {
     return [
       if (patient.allergies.isNotEmpty) _alertCard(),
       if (nextVaccine != null) _nextVaccineCard(nextVaccine!),
+      if (nextAdditionalVaccine != null)
+        _nextAdditionalVaccineCard(nextAdditionalVaccine!),
       _metricGrid(),
       const SizedBox(height: 12),
       if (patient.diagnosis.isNotEmpty ||
@@ -425,6 +462,8 @@ class PediatricPatientProfileDashboard extends StatelessWidget {
     };
     return [
       if (nextVaccine != null) _nextVaccineCard(nextVaccine!),
+      if (nextAdditionalVaccine != null)
+        _nextAdditionalVaccineCard(nextAdditionalVaccine!),
       _card(
         Icons.verified_user_outlined,
         tr('برنامج التطعيمات', 'Vaccination program'),
@@ -836,10 +875,84 @@ class PediatricPatientProfileDashboard extends StatelessWidget {
             borderRadius: BorderRadius.circular(18),
           ),
           child: Text(
-            dose.age,
+            patient.birthDate == null
+                ? dose.age
+                : '${dose.age}\n${_date(vaccineDueDate(patient.birthDate!, dose.ageSort))}',
+            textAlign: TextAlign.center,
             style: const TextStyle(
               color: _muted,
               fontSize: 10,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _nextAdditionalVaccineCard(
+    (AdditionalVaccineOption, DateTime?) suggestion,
+  ) => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF8E8),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0xFFFFE3A7)),
+    ),
+    child: Row(
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFE7AE),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(
+            Icons.add_circle_outline_rounded,
+            color: Color(0xFFA86405),
+          ),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('تطعيم إضافي مقترح', 'Optional vaccine suggestion'),
+                style: const TextStyle(
+                  color: Color(0xFFA86405),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${suggestion.$1.nameAr} · ${suggestion.$1.nameEn}',
+                style: const TextStyle(
+                  color: _ink,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Text(
+            suggestion.$2 == null
+                ? suggestion.$1.suggestedAge
+                : '${suggestion.$1.suggestedAge}\n${_date(suggestion.$2!)}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF8A5A16),
+              fontSize: 9.5,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -1073,6 +1186,8 @@ class PediatricPatientProfileDashboard extends StatelessWidget {
                     if (rows[i].height.isNotEmpty) '${rows[i].height} cm',
                     if (rows[i].headCircumference.isNotEmpty)
                       '${tr('رأس', 'Head')} ${rows[i].headCircumference} cm',
+                    if (rows[i].temperature.isNotEmpty)
+                      '${rows[i].temperature} °C',
                   ].join(' · '),
                   style: const TextStyle(
                     color: _ink,
@@ -1151,6 +1266,40 @@ class PediatricPatientProfileDashboard extends StatelessWidget {
                       Text(
                         rows[i].reason,
                         style: const TextStyle(color: _muted, fontSize: 10.5),
+                      ),
+                    if ([
+                      rows[i].weight,
+                      rows[i].height,
+                      rows[i].headCircumference,
+                      rows[i].temperature,
+                    ].any((value) => value.isNotEmpty))
+                      Container(
+                        margin: const EdgeInsets.only(top: 5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          [
+                            if (rows[i].weight.isNotEmpty)
+                              '${rows[i].weight} kg',
+                            if (rows[i].height.isNotEmpty)
+                              '${rows[i].height} cm',
+                            if (rows[i].headCircumference.isNotEmpty)
+                              '${tr('رأس', 'Head')} ${rows[i].headCircumference} cm',
+                            if (rows[i].temperature.isNotEmpty)
+                              '${rows[i].temperature} °C',
+                          ].join(' · '),
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                   ],
                 ),

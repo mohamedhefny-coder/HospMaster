@@ -32,6 +32,8 @@ void main() {
           date: DateTime(2026, 12, 10),
           complaint: 'Cough',
           diagnosis: 'Upper respiratory infection',
+          weight: '8.5',
+          temperature: '37.2',
         ),
       ],
       measurements: [
@@ -39,6 +41,7 @@ void main() {
           date: DateTime(2026, 12, 10),
           weight: '8.5',
           height: '72',
+          temperature: '37.2',
         ),
       ],
       additionalVaccinations: const [
@@ -78,7 +81,9 @@ void main() {
     expect(restored.formulaFeeding, 'Standard infant formula, 60 ml');
     expect(restored.followUpDate, DateTime(2027, 1, 15));
     expect(restored.visits.single.diagnosis, 'Upper respiratory infection');
+    expect(restored.visits.single.temperature, '37.2');
     expect(restored.measurements.single.weight, '8.5');
+    expect(restored.measurements.single.temperature, '37.2');
   });
 
   test('specialty patient data retains its clinic type and assessment', () {

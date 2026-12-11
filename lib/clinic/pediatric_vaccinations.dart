@@ -16,6 +16,19 @@ class WhoVaccineDose {
   final double ageSort;
 }
 
+DateTime vaccineDueDate(DateTime birthDate, double ageMonths) {
+  final wholeMonths = ageMonths.floor();
+  final fraction = ageMonths - wholeMonths;
+  final anchor = DateTime(birthDate.year, birthDate.month + wholeMonths, 1);
+  final lastDay = DateTime(anchor.year, anchor.month + 1, 0).day;
+  final clampedDay = birthDate.day > lastDay ? lastDay : birthDate.day;
+  return DateTime(
+    anchor.year,
+    anchor.month,
+    clampedDay,
+  ).add(Duration(days: (fraction * 30.4375).round()));
+}
+
 const whoVaccineSchedule = <WhoVaccineDose>[
   WhoVaccineDose(
     id: 'bcg-birth',
@@ -158,12 +171,14 @@ class AdditionalVaccineOption {
     required this.nameAr,
     required this.nameEn,
     required this.suggestedAge,
+    this.dueMonths,
   });
 
   final String id;
   final String nameAr;
   final String nameEn;
   final String suggestedAge;
+  final double? dueMonths;
 }
 
 const additionalVaccineOptions = <AdditionalVaccineOption>[
@@ -172,48 +187,56 @@ const additionalVaccineOptions = <AdditionalVaccineOption>[
     nameAr: 'الإنفلونزا الموسمية',
     nameEn: 'Seasonal influenza',
     suggestedAge: 'سنويًا من 6 أشهر',
+    dueMonths: 6,
   ),
   AdditionalVaccineOption(
     id: 'hepatitis-a',
     nameAr: 'الالتهاب الكبدي أ',
     nameEn: 'Hepatitis A',
     suggestedAge: 'من 12 شهرًا',
+    dueMonths: 12,
   ),
   AdditionalVaccineOption(
     id: 'varicella',
     nameAr: 'الجديري المائي',
     nameEn: 'Varicella / Chickenpox',
     suggestedAge: 'من 12 شهرًا',
+    dueMonths: 12,
   ),
   AdditionalVaccineOption(
     id: 'mmr',
     nameAr: 'الحصبة والنكاف والحصبة الألمانية',
     nameEn: 'MMR',
     suggestedAge: 'حسب البرنامج الوطني',
+    dueMonths: 12,
   ),
   AdditionalVaccineOption(
     id: 'meningococcal',
     nameAr: 'المكورات السحائية',
     nameEn: 'Meningococcal',
     suggestedAge: 'حسب العمر وخطر التعرض',
+    dueMonths: 11,
   ),
   AdditionalVaccineOption(
     id: 'typhoid',
     nameAr: 'التيفوئيد',
     nameEn: 'Typhoid',
     suggestedAge: 'حسب السفر والانتشار',
+    dueMonths: 24,
   ),
   AdditionalVaccineOption(
     id: 'hpv',
     nameAr: 'فيروس الورم الحليمي',
     nameEn: 'Human papillomavirus (HPV)',
     suggestedAge: 'حسب البرنامج الوطني',
+    dueMonths: 108,
   ),
   AdditionalVaccineOption(
     id: 'covid',
     nameAr: 'كوفيد-19',
     nameEn: 'COVID-19',
     suggestedAge: 'حسب الإرشادات الحالية',
+    dueMonths: 6,
   ),
 ];
 
@@ -222,6 +245,7 @@ class PediatricAdditionalVaccination {
     required this.name,
     this.nameEn = '',
     this.when = '',
+    this.dueMonths,
     this.taken = false,
     this.notes = '',
   });
@@ -229,6 +253,7 @@ class PediatricAdditionalVaccination {
   final String name;
   final String nameEn;
   final String when;
+  final double? dueMonths;
   final bool taken;
   final String notes;
 
@@ -237,6 +262,7 @@ class PediatricAdditionalVaccination {
         name: json['name']?.toString() ?? '',
         nameEn: json['name_en']?.toString() ?? '',
         when: json['when']?.toString() ?? '',
+        dueMonths: (json['due_months'] as num?)?.toDouble(),
         taken: json['taken'] == true,
         notes: json['notes']?.toString() ?? '',
       );
@@ -245,6 +271,7 @@ class PediatricAdditionalVaccination {
     'name': name,
     'name_en': nameEn,
     'when': when,
+    'due_months': dueMonths,
     'taken': taken,
     'notes': notes,
   };
@@ -254,6 +281,7 @@ class PediatricAdditionalVaccination {
         name: name,
         nameEn: nameEn,
         when: when,
+        dueMonths: dueMonths,
         taken: taken ?? this.taken,
         notes: notes,
       );

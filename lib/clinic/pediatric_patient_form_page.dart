@@ -22,12 +22,20 @@ class PediatricVisitRecord {
     this.reason = '',
     this.complaint = '',
     this.diagnosis = '',
+    this.weight = '',
+    this.height = '',
+    this.headCircumference = '',
+    this.temperature = '',
   });
 
   final DateTime date;
   final String reason;
   final String complaint;
   final String diagnosis;
+  final String weight;
+  final String height;
+  final String headCircumference;
+  final String temperature;
 
   factory PediatricVisitRecord.fromJson(Map<String, dynamic> json) =>
       PediatricVisitRecord(
@@ -37,6 +45,10 @@ class PediatricVisitRecord {
         reason: json['reason']?.toString() ?? '',
         complaint: json['complaint']?.toString() ?? '',
         diagnosis: json['diagnosis']?.toString() ?? '',
+        weight: json['weight']?.toString() ?? '',
+        height: json['height']?.toString() ?? '',
+        headCircumference: json['head_circumference']?.toString() ?? '',
+        temperature: json['temperature']?.toString() ?? '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -44,6 +56,10 @@ class PediatricVisitRecord {
     'reason': reason,
     'complaint': complaint,
     'diagnosis': diagnosis,
+    'weight': weight,
+    'height': height,
+    'head_circumference': headCircumference,
+    'temperature': temperature,
   };
 }
 
@@ -53,12 +69,14 @@ class PediatricMeasurementRecord {
     this.weight = '',
     this.height = '',
     this.headCircumference = '',
+    this.temperature = '',
   });
 
   final DateTime date;
   final String weight;
   final String height;
   final String headCircumference;
+  final String temperature;
 
   factory PediatricMeasurementRecord.fromJson(Map<String, dynamic> json) =>
       PediatricMeasurementRecord(
@@ -68,6 +86,7 @@ class PediatricMeasurementRecord {
         weight: json['weight']?.toString() ?? '',
         height: json['height']?.toString() ?? '',
         headCircumference: json['head_circumference']?.toString() ?? '',
+        temperature: json['temperature']?.toString() ?? '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -75,6 +94,7 @@ class PediatricMeasurementRecord {
     'weight': weight,
     'height': height,
     'head_circumference': headCircumference,
+    'temperature': temperature,
   };
 }
 
@@ -374,6 +394,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       PediatricVaccinationStatus.unknown;
   Set<String> _completedVaccinationIds = {};
   final List<PediatricAdditionalVaccination> _additionalVaccinations = [];
+  bool _syncingAge = false;
 
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
@@ -450,6 +471,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       patient.formulaFeeding;
 
   void _ageChanged() {
+    if (_syncingAge) return;
     final y = int.tryParse(_ageYears.text) ?? 0;
     final m = int.tryParse(_ageMonths.text) ?? 0;
     final d = int.tryParse(_ageDays.text) ?? 0;
@@ -483,6 +505,28 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     final age = PediatricPatient(name: '', birthDate: _birthDate).age();
     if (age == null) return null;
     return age.$1 * 12 + age.$2 + age.$3 / 30.4;
+  }
+
+  Future<void> _pickBirthDate() async {
+    final now = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _birthDate ?? now,
+      firstDate: DateTime(now.year - 18),
+      lastDate: now,
+    );
+    if (selected == null || !mounted) return;
+    final age = PediatricPatient(name: '', birthDate: selected).age();
+    _syncingAge = true;
+    setState(() {
+      _birthDate = selected;
+      if (age != null) {
+        _ageYears.text = age.$1.toString();
+        _ageMonths.text = age.$2.toString();
+        _ageDays.text = age.$3.toString();
+      }
+    });
+    _syncingAge = false;
   }
 
   @override
@@ -528,6 +572,10 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     final today = DateTime(now.year, now.month, now.day);
     final complaint = _complaint.text.trim();
     final diagnosis = _diagnosis.text.trim();
+    final weight = _weight.text.trim();
+    final height = _height.text.trim();
+    final head = _head.text.trim();
+    final temperature = _temp.text.trim();
     final visits = [...?widget.patient?.visits];
     if (reasons.isNotEmpty || complaint.isNotEmpty || diagnosis.isNotEmpty) {
       final alreadyRecorded = visits.any(
@@ -536,7 +584,11 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
             visit.date.month == today.month &&
             visit.date.day == today.day &&
             visit.complaint == complaint &&
-            visit.diagnosis == diagnosis,
+            visit.diagnosis == diagnosis &&
+            visit.weight == weight &&
+            visit.height == height &&
+            visit.headCircumference == head &&
+            visit.temperature == temperature,
       );
       if (!alreadyRecorded) {
         visits.add(
@@ -545,15 +597,19 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
             reason: reasons.join(' · '),
             complaint: complaint,
             diagnosis: diagnosis,
+            weight: weight,
+            height: height,
+            headCircumference: head,
+            temperature: temperature,
           ),
         );
       }
     }
     final measurements = [...?widget.patient?.measurements];
-    final weight = _weight.text.trim();
-    final height = _height.text.trim();
-    final head = _head.text.trim();
-    if (weight.isNotEmpty || height.isNotEmpty || head.isNotEmpty) {
+    if (weight.isNotEmpty ||
+        height.isNotEmpty ||
+        head.isNotEmpty ||
+        temperature.isNotEmpty) {
       final alreadyRecorded = measurements.any(
         (measurement) =>
             measurement.date.year == today.year &&
@@ -561,7 +617,8 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
             measurement.date.day == today.day &&
             measurement.weight == weight &&
             measurement.height == height &&
-            measurement.headCircumference == head,
+            measurement.headCircumference == head &&
+            measurement.temperature == temperature,
       );
       if (!alreadyRecorded) {
         measurements.add(
@@ -570,6 +627,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
             weight: weight,
             height: height,
             headCircumference: head,
+            temperature: temperature,
           ),
         );
       }
@@ -839,6 +897,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                               name: option.nameAr,
                               nameEn: option.nameEn,
                               when: option.suggestedAge,
+                              dueMonths: option.dueMonths,
                             ),
                           ),
                         ),
@@ -896,6 +955,19 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                 color: _birthDate == null ? _muted : _ink,
                 fontWeight: FontWeight.w600,
               ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: TextButton.icon(
+            onPressed: _pickBirthDate,
+            icon: const Icon(Icons.calendar_month_outlined, size: 18),
+            label: Text(
+              _birthDate == null
+                  ? tr('إضافة تاريخ الميلاد', 'Add date of birth')
+                  : '${tr('تاريخ الميلاد', 'Date of birth')}: ${_formatDate(_birthDate!)}',
             ),
           ),
         ),
@@ -1185,6 +1257,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                           ),
                         ],
                       ),
+                      if (_birthDate != null) _vaccinationSuggestions(),
                       PediatricVaccinationTabs(
                         isArabic: _ar,
                         basic: PediatricVaccinationSchedule(
@@ -1709,6 +1782,114 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _vaccinationSuggestions() {
+    final age = _ageMonthsValue;
+    final birth = _birthDate;
+    if (age == null || birth == null) return const SizedBox.shrink();
+    final core = [...whoVaccineSchedule]
+      ..sort((a, b) => a.ageSort.compareTo(b.ageSort));
+    WhoVaccineDose? nextCore;
+    for (final dose in core) {
+      if (!_completedVaccinationIds.contains(dose.id) &&
+          dose.ageSort <= age + 0.5) {
+        nextCore = dose;
+        break;
+      }
+    }
+    nextCore ??= core.firstWhere(
+      (dose) => !_completedVaccinationIds.contains(dose.id),
+      orElse: () => core.first,
+    );
+    final additional =
+        additionalVaccineOptions
+            .where((option) => option.dueMonths != null)
+            .where(
+              (option) => !_additionalVaccinations.any(
+                (vaccine) =>
+                    vaccine.taken &&
+                    (vaccine.name == option.nameAr ||
+                        vaccine.nameEn == option.nameEn),
+              ),
+            )
+            .toList()
+          ..sort((a, b) => a.dueMonths!.compareTo(b.dueMonths!));
+    AdditionalVaccineOption? nextAdditional;
+    for (final option in additional) {
+      if (option.dueMonths! >= age - 0.75) {
+        nextAdditional = option;
+        break;
+      }
+    }
+
+    Widget suggestion(String title, String name, DateTime date, Color color) =>
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: color.withValues(alpha: 0.15)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _formatDate(date),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_completedVaccinationIds.length < whoVaccineSchedule.length)
+          suggestion(
+            tr('الأساسي القادم', 'Next core vaccine'),
+            '${nextCore.nameAr} · ${nextCore.nameEn}',
+            vaccineDueDate(birth, nextCore.ageSort),
+            _sky,
+          ),
+        if (_completedVaccinationIds.length < whoVaccineSchedule.length &&
+            nextAdditional != null)
+          const SizedBox(width: 8),
+        if (nextAdditional != null)
+          suggestion(
+            tr('إضافي اختياري', 'Optional additional'),
+            '${nextAdditional.nameAr} · ${nextAdditional.nameEn}',
+            vaccineDueDate(birth, nextAdditional.dueMonths!),
+            const Color(0xFFB7791F),
+          ),
+      ],
     );
   }
 
