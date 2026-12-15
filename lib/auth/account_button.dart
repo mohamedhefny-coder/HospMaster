@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:hospmaster/auth/account_page.dart';
 import 'package:hospmaster/auth/google_oauth.dart';
 import 'package:hospmaster/auth/subscriber_gate.dart';
 import 'package:hospmaster/surgery/supabase_config.dart';
@@ -31,6 +32,12 @@ class AccountButton extends StatelessWidget {
           icon: const Icon(Icons.account_circle_rounded),
           onSelected: (value) {
             switch (value) {
+              case 'account':
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AccountPage(isArabic: isArabic),
+                  ),
+                );
               case 'my_services':
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -45,6 +52,10 @@ class AccountButton extends StatelessWidget {
             PopupMenuItem<String>(
               enabled: false,
               child: Text(user.email ?? ''),
+            ),
+            PopupMenuItem<String>(
+              value: 'account',
+              child: Text(isArabic ? 'إدارة حسابي' : 'Manage account'),
             ),
             PopupMenuItem<String>(
               value: 'my_services',

@@ -165,6 +165,17 @@ const whoVaccineSchedule = <WhoVaccineDose>[
   ),
 ];
 
+List<WhoVaccineDose> dueWhoVaccineDoses({
+  required double ageMonths,
+  required Set<String> completedIds,
+}) {
+  return [
+    for (final dose in whoVaccineSchedule)
+      if (!completedIds.contains(dose.id) && dose.ageSort <= ageMonths + 0.05)
+        dose,
+  ]..sort((a, b) => a.ageSort.compareTo(b.ageSort));
+}
+
 class AdditionalVaccineOption {
   const AdditionalVaccineOption({
     required this.id,
@@ -246,6 +257,7 @@ class PediatricAdditionalVaccination {
     this.nameEn = '',
     this.when = '',
     this.dueMonths,
+    this.reminderDate,
     this.taken = false,
     this.notes = '',
   });
@@ -254,6 +266,7 @@ class PediatricAdditionalVaccination {
   final String nameEn;
   final String when;
   final double? dueMonths;
+  final DateTime? reminderDate;
   final bool taken;
   final String notes;
 
@@ -263,6 +276,9 @@ class PediatricAdditionalVaccination {
         nameEn: json['name_en']?.toString() ?? '',
         when: json['when']?.toString() ?? '',
         dueMonths: (json['due_months'] as num?)?.toDouble(),
+        reminderDate: DateTime.tryParse(
+          json['reminder_date']?.toString() ?? '',
+        ),
         taken: json['taken'] == true,
         notes: json['notes']?.toString() ?? '',
       );
@@ -272,19 +288,23 @@ class PediatricAdditionalVaccination {
     'name_en': nameEn,
     'when': when,
     'due_months': dueMonths,
+    'reminder_date': reminderDate?.toIso8601String(),
     'taken': taken,
     'notes': notes,
   };
 
-  PediatricAdditionalVaccination copyWith({bool? taken}) =>
-      PediatricAdditionalVaccination(
-        name: name,
-        nameEn: nameEn,
-        when: when,
-        dueMonths: dueMonths,
-        taken: taken ?? this.taken,
-        notes: notes,
-      );
+  PediatricAdditionalVaccination copyWith({
+    bool? taken,
+    DateTime? reminderDate,
+  }) => PediatricAdditionalVaccination(
+    name: name,
+    nameEn: nameEn,
+    when: when,
+    dueMonths: dueMonths,
+    reminderDate: reminderDate ?? this.reminderDate,
+    taken: taken ?? this.taken,
+    notes: notes,
+  );
 }
 
 class PediatricVaccinationSchedule extends StatelessWidget {

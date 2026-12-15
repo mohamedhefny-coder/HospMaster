@@ -25,6 +25,7 @@ void main() {
       familyHistory: 'Asthma',
       medicalHistoryDetails: 'Previous pneumonia',
       geneticHistory: 'Beta thalassemia trait',
+      surgicalHistory: 'Tonsillectomy',
       formulaFeeding: 'Standard infant formula, 60 ml',
       followUpDate: DateTime(2027, 1, 15),
       visits: [
@@ -78,6 +79,7 @@ void main() {
     expect(restored.familyHistory, 'Asthma');
     expect(restored.medicalHistoryDetails, 'Previous pneumonia');
     expect(restored.geneticHistory, 'Beta thalassemia trait');
+    expect(restored.surgicalHistory, 'Tonsillectomy');
     expect(restored.formulaFeeding, 'Standard infant formula, 60 ml');
     expect(restored.followUpDate, DateTime(2027, 1, 15));
     expect(restored.visits.single.diagnosis, 'Upper respiratory infection');

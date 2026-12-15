@@ -33,45 +33,75 @@ class PediatricGrowthModel extends StatelessWidget {
       children: [
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(12, 18, 12, 14),
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              colors: [Color(0xFFF8FBFE), Color(0xFFEFF6FD)],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+              colors: [Color(0xFFF9FCFF), Color(0xFFEEF7FF), Color(0xFFF7FAFD)],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
             ),
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: accent.withValues(alpha: 0.12)),
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final figureWidth = (width - 18).clamp(132.0, 230.0);
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: _figurePanel(
-                      width: figureWidth,
-                      title: tr('طفلك', 'Your child'),
-                      subtitle: tr('القياسات الحالية', 'Current measurements'),
-                      accent: accent,
-                      reference: false,
-                    ),
+          child: Column(
+            children: [
+              Text(
+                tr('الطفل فوق مرجع النمو', 'Child over growth reference'),
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                tr(
+                  'طبقتان بنفس الموضع لمقارنة الطول والبنية ومحيط الرأس',
+                  'Two aligned layers compare height, body size and head circumference',
+                ),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF718096),
+                  fontSize: 10,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                height: 268,
+                child: CustomPaint(
+                  key: const Key('pediatric-growth-layered-model'),
+                  painter: _LayeredChildPainter(
+                    isBoy: isBoy,
+                    ageMonths: ageMonths,
+                    childColor: accent,
+                    referenceColor: const Color(0xFF2E9A6B),
+                    heightRatio: _ratio(height, heightRange.$2),
+                    weightRatio: _ratio(weight, weightRange.$2),
+                    headRatio: _ratio(head, headRange.$2),
                   ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: _figurePanel(
-                      width: figureWidth,
-                      title: tr('المرجع العمري', 'Age reference'),
-                      subtitle: 'P50 · ${isArabic ? 'المتوسط' : 'Median'}',
-                      accent: const Color(0xFF2E9A6B),
-                      reference: true,
-                    ),
+                ),
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 7,
+                children: [
+                  _layerLegend(
+                    tr('طفلك الحالي', 'Your child'),
+                    accent,
+                    Icons.layers_rounded,
+                  ),
+                  _layerLegend(
+                    tr('مرجع العمر P50', 'Age P50 reference'),
+                    const Color(0xFF2E9A6B),
+                    Icons.layers_clear_rounded,
                   ),
                 ],
-              );
-            },
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -156,48 +186,29 @@ class PediatricGrowthModel extends StatelessWidget {
     );
   }
 
-  Widget _figurePanel({
-    required double width,
-    required String title,
-    required String subtitle,
-    required Color accent,
-    required bool reference,
-  }) {
-    final weightMedian = growthRange(isBoy, GrowthMetric.weight, ageMonths).$2;
-    final heightMedian = growthRange(isBoy, GrowthMetric.height, ageMonths).$2;
-    final headMedian = growthRange(isBoy, GrowthMetric.head, ageMonths).$2;
-    return Column(
+  Widget _layerLegend(String label, Color color, IconData icon) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: color.withValues(alpha: 0.18)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
+        Icon(icon, color: color, size: 14),
+        const SizedBox(width: 5),
         Text(
-          title,
+          label,
           style: TextStyle(
-            color: accent,
-            fontSize: 13,
+            color: color,
+            fontSize: 10,
             fontWeight: FontWeight.w900,
           ),
         ),
-        const SizedBox(height: 2),
-        Text(
-          subtitle,
-          style: const TextStyle(color: Color(0xFF718096), fontSize: 9.5),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          width: width,
-          height: 225,
-          child: CustomPaint(
-            painter: _ChildSilhouettePainter(
-              accent: accent,
-              heightRatio: reference ? 1 : _ratio(height, heightMedian),
-              weightRatio: reference ? 1 : _ratio(weight, weightMedian),
-              headRatio: reference ? 1 : _ratio(head, headMedian),
-              reference: reference,
-            ),
-          ),
-        ),
       ],
-    );
-  }
+    ),
+  );
 
   double _ratio(double? value, double median) {
     if (value == null || median <= 0) return 1;
@@ -300,124 +311,475 @@ class PediatricGrowthModel extends StatelessWidget {
   }
 }
 
-class _ChildSilhouettePainter extends CustomPainter {
-  _ChildSilhouettePainter({
-    required this.accent,
+class _LayeredChildPainter extends CustomPainter {
+  _LayeredChildPainter({
+    required this.isBoy,
+    required this.ageMonths,
+    required this.childColor,
+    required this.referenceColor,
     required this.heightRatio,
     required this.weightRatio,
     required this.headRatio,
-    required this.reference,
   });
 
-  final Color accent;
+  final bool isBoy;
+  final double ageMonths;
+  final Color childColor;
+  final Color referenceColor;
   final double heightRatio;
   final double weightRatio;
   final double headRatio;
-  final bool reference;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.width / 2;
-    final ground = size.height - 12;
-    final totalHeight = 165 * heightRatio;
-    final headRadius = 24 * headRatio;
-    final shoulderWidth = 53 * weightRatio;
-    final torsoHeight = totalHeight * 0.44;
-    final bodyTop = ground - totalHeight + headRadius * 2;
+    final ground = size.height - 18;
+    final guide = Paint()
+      ..color = const Color(0xFFD9E8F2)
+      ..strokeWidth = 1;
+    for (var i = 0; i < 6; i++) {
+      final y = 15 + i * 42.0;
+      canvas.drawLine(Offset(16, y), Offset(size.width - 16, y), guide);
+    }
+    canvas.drawLine(
+      Offset(22, ground + 2),
+      Offset(size.width - 22, ground + 2),
+      Paint()
+        ..color = childColor.withValues(alpha: 0.18)
+        ..strokeWidth = 2,
+    );
+
+    _drawFigure(
+      canvas,
+      size,
+      center: center - 7,
+      ground: ground,
+      color: referenceColor,
+      heightRatio: 1,
+      weightRatio: 1,
+      headRatio: 1,
+      alpha: 0.25,
+      face: false,
+      dashed: true,
+    );
+    _drawFigure(
+      canvas,
+      size,
+      center: center + 7,
+      ground: ground,
+      color: childColor,
+      heightRatio: heightRatio,
+      weightRatio: weightRatio,
+      headRatio: headRatio,
+      alpha: 0.92,
+      face: true,
+      dashed: false,
+    );
+  }
+
+  void _drawFigure(
+    Canvas canvas,
+    Size size, {
+    required double center,
+    required double ground,
+    required Color color,
+    required double heightRatio,
+    required double weightRatio,
+    required double headRatio,
+    required double alpha,
+    required bool face,
+    required bool dashed,
+  }) {
+    final infantFactor = (1 - (ageMonths / 36).clamp(0, 1)) * 0.15;
+    final totalHeight = (220 * heightRatio).clamp(178.0, 236.0);
+    final headRadius = ((25 + infantFactor * 45) * headRatio).clamp(20.0, 34.0);
+    final bodyWidth = (62 * weightRatio).clamp(46.0, 80.0);
     final headCenter = Offset(center, ground - totalHeight + headRadius);
-    final fill = Paint()
+    final bodyTop = headCenter.dy + headRadius - 2;
+    final torsoHeight = totalHeight * 0.34;
+    final legTop = bodyTop + torsoHeight - 3;
+    final outline = Paint()
+      ..color = color.withValues(alpha: 0.52)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = face ? 1.7 : 2.2;
+    final clothingFill = Paint()
+      ..color = color.withValues(alpha: alpha)
       ..shader = LinearGradient(
         colors: [
-          accent.withValues(alpha: reference ? 0.72 : 0.92),
-          accent.withValues(alpha: 0.46),
+          color.withValues(alpha: alpha),
+          color.withValues(alpha: alpha * 0.62),
         ],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ).createShader(Offset.zero & size);
-    final outline = Paint()
-      ..color = accent.withValues(alpha: 0.34)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
+    final skinFill = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFFFFD7B8), Color(0xFFF2B78E)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(Offset.zero & size);
 
     canvas.drawOval(
       Rect.fromCenter(
-        center: Offset(center, ground + 4),
-        width: shoulderWidth * 1.55,
-        height: 10,
+        center: Offset(center, ground + 5),
+        width: bodyWidth * 1.7,
+        height: 12,
       ),
       Paint()
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7)
-        ..color = accent.withValues(alpha: 0.17),
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6)
+        ..color = color.withValues(alpha: face ? 0.15 : 0.07),
     );
-    canvas.drawCircle(headCenter, headRadius, fill);
-    canvas.drawCircle(headCenter, headRadius, outline);
+
+    final skinLimb = Paint()
+      ..color = face
+          ? const Color(0xFFF3BE98).withValues(alpha: alpha)
+          : color.withValues(alpha: alpha * 0.65)
+      ..strokeWidth = (8.7 * weightRatio).clamp(7.0, 12.0)
+      ..strokeCap = StrokeCap.round;
+    final legPaint = Paint()
+      ..color = color.withValues(alpha: alpha * 0.88)
+      ..strokeWidth = (11 * weightRatio).clamp(8.5, 14.5)
+      ..strokeCap = StrokeCap.round;
+    final handY = bodyTop + torsoHeight * 0.84;
+    canvas.drawLine(
+      Offset(center - bodyWidth / 2 + 4, bodyTop + 11),
+      Offset(center - bodyWidth * 0.66, handY),
+      skinLimb,
+    );
+    canvas.drawLine(
+      Offset(center + bodyWidth / 2 - 4, bodyTop + 11),
+      Offset(center + bodyWidth * 0.66, handY),
+      skinLimb,
+    );
+    canvas.drawLine(
+      Offset(center - 10 * weightRatio, legTop),
+      Offset(center - 15 * weightRatio, ground - 5),
+      legPaint,
+    );
+    canvas.drawLine(
+      Offset(center + 10 * weightRatio, legTop),
+      Offset(center + 15 * weightRatio, ground - 5),
+      legPaint,
+    );
 
     final torso = Path()
-      ..moveTo(center - shoulderWidth / 2, bodyTop + 3)
+      ..moveTo(center - bodyWidth / 2, bodyTop + 7)
       ..quadraticBezierTo(
         center,
-        bodyTop - 7,
-        center + shoulderWidth / 2,
-        bodyTop + 3,
+        bodyTop - 6,
+        center + bodyWidth / 2,
+        bodyTop + 7,
       )
       ..quadraticBezierTo(
-        center + shoulderWidth * 0.42,
-        bodyTop + torsoHeight * 0.5,
-        center + shoulderWidth * 0.28,
+        center + bodyWidth * 0.44,
+        bodyTop + torsoHeight * 0.52,
+        center + bodyWidth * 0.29,
         bodyTop + torsoHeight,
       )
-      ..lineTo(center - shoulderWidth * 0.28, bodyTop + torsoHeight)
+      ..lineTo(center - bodyWidth * 0.29, bodyTop + torsoHeight)
       ..quadraticBezierTo(
-        center - shoulderWidth * 0.42,
-        bodyTop + torsoHeight * 0.5,
-        center - shoulderWidth / 2,
-        bodyTop + 3,
+        center - bodyWidth * 0.44,
+        bodyTop + torsoHeight * 0.52,
+        center - bodyWidth / 2,
+        bodyTop + 7,
       )
       ..close();
-    canvas.drawPath(torso, fill);
-    canvas.drawPath(torso, outline);
+    canvas.drawPath(torso, face ? clothingFill : clothingFill);
+    _drawOutline(canvas, torso, outline, dashed);
 
-    final limb = Paint()
-      ..color = accent.withValues(alpha: 0.66)
-      ..strokeWidth = 11 * weightRatio
+    if (face) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: headCenter,
+          width: headRadius * 1.78,
+          height: headRadius * 2.05,
+        ),
+        skinFill,
+      );
+      for (final direction in [-1.0, 1.0]) {
+        canvas.drawCircle(
+          headCenter + Offset(direction * headRadius * 0.84, headRadius * 0.08),
+          headRadius * 0.18,
+          skinFill,
+        );
+      }
+      final neckY = headCenter.dy + headRadius * 0.82;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            center - headRadius * 0.19,
+            neckY,
+            headRadius * 0.38,
+            headRadius * 0.42,
+          ),
+          Radius.circular(headRadius * 0.12),
+        ),
+        skinFill,
+      );
+    } else {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: headCenter,
+          width: headRadius * 1.78,
+          height: headRadius * 2.05,
+        ),
+        clothingFill,
+      );
+    }
+    _drawCircleOutline(canvas, headCenter, headRadius, outline, dashed);
+
+    if (!face) return;
+    _drawClothingDetails(
+      canvas,
+      center,
+      bodyTop,
+      torsoHeight,
+      bodyWidth,
+      color,
+      legTop,
+      ground,
+    );
+    _drawAnimeFace(canvas, center, headCenter, headRadius, color);
+  }
+
+  void _drawClothingDetails(
+    Canvas canvas,
+    double center,
+    double bodyTop,
+    double torsoHeight,
+    double bodyWidth,
+    Color color,
+    double legTop,
+    double ground,
+  ) {
+    final seam = Paint()
+      ..color = Colors.white.withValues(alpha: 0.72)
+      ..strokeWidth = 1.6
       ..strokeCap = StrokeCap.round;
-    final armStartY = bodyTop + 10;
-    final armEndY = bodyTop + torsoHeight * 0.88;
     canvas.drawLine(
-      Offset(center - shoulderWidth / 2 + 3, armStartY),
-      Offset(center - shoulderWidth * 0.66, armEndY),
-      limb,
+      Offset(center, bodyTop + 7),
+      Offset(center, bodyTop + torsoHeight - 5),
+      seam,
+    );
+    final badge = isBoy ? Icons.rocket_launch_rounded : Icons.favorite_rounded;
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: String.fromCharCode(badge.codePoint),
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.92),
+          fontSize: 12,
+          fontFamily: badge.fontFamily,
+          package: badge.fontPackage,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    textPainter.paint(
+      canvas,
+      Offset(center - textPainter.width / 2, bodyTop + torsoHeight * 0.26),
+    );
+    final shoePaint = Paint()
+      ..color = const Color(0xFF26384A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(center - bodyWidth * 0.27, ground - 2),
+      Offset(center - bodyWidth * 0.16, ground - 2),
+      shoePaint,
     );
     canvas.drawLine(
-      Offset(center + shoulderWidth / 2 - 3, armStartY),
-      Offset(center + shoulderWidth * 0.66, armEndY),
-      limb,
+      Offset(center + bodyWidth * 0.16, ground - 2),
+      Offset(center + bodyWidth * 0.27, ground - 2),
+      shoePaint,
     );
-    final legTop = bodyTop + torsoHeight - 3;
-    canvas.drawLine(
-      Offset(center - 11 * weightRatio, legTop),
-      Offset(center - 15 * weightRatio, ground - 3),
-      limb,
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(center, legTop + 4),
+          width: bodyWidth * 0.58,
+          height: 8,
+        ),
+        const Radius.circular(4),
+      ),
+      Paint()..color = color.withValues(alpha: 0.62),
     );
-    canvas.drawLine(
-      Offset(center + 11 * weightRatio, legTop),
-      Offset(center + 15 * weightRatio, ground - 3),
-      limb,
-    );
+  }
 
-    final guide = Paint()
-      ..color = accent.withValues(alpha: 0.25)
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke;
-    for (var i = 0; i < 5; i++) {
-      final y = 14 + i * 46.0;
-      canvas.drawLine(Offset(8, y), Offset(size.width - 8, y), guide);
+  void _drawAnimeFace(
+    Canvas canvas,
+    double center,
+    Offset headCenter,
+    double radius,
+    Color color,
+  ) {
+    const hair = Color(0xFF493326);
+    final hairPaint = Paint()..color = hair.withValues(alpha: 0.92);
+    if (isBoy) {
+      final fringe = Path()
+        ..moveTo(center - radius * 0.88, headCenter.dy - radius * 0.20)
+        ..quadraticBezierTo(
+          center - radius * 0.72,
+          headCenter.dy - radius * 1.12,
+          center + radius * 0.12,
+          headCenter.dy - radius * 0.96,
+        )
+        ..quadraticBezierTo(
+          center + radius * 0.72,
+          headCenter.dy - radius * 0.78,
+          center + radius * 0.87,
+          headCenter.dy - radius * 0.14,
+        )
+        ..quadraticBezierTo(
+          center + radius * 0.23,
+          headCenter.dy - radius * 0.44,
+          center - radius * 0.10,
+          headCenter.dy - radius * 0.20,
+        )
+        ..quadraticBezierTo(
+          center - radius * 0.52,
+          headCenter.dy - radius * 0.46,
+          center - radius * 0.88,
+          headCenter.dy - radius * 0.20,
+        )
+        ..close();
+      canvas.drawPath(fringe, hairPaint);
+    } else {
+      canvas.drawCircle(
+        headCenter - Offset(radius * 0.92, -radius * 0.14),
+        radius * 0.45,
+        hairPaint,
+      );
+      canvas.drawCircle(
+        headCenter + Offset(radius * 0.92, radius * 0.14),
+        radius * 0.45,
+        hairPaint,
+      );
+      canvas.drawArc(
+        Rect.fromCircle(center: headCenter, radius: radius),
+        3.5,
+        2.45,
+        true,
+        hairPaint,
+      );
+    }
+
+    final brow = Paint()
+      ..color = const Color(0xFF6D4937).withValues(alpha: 0.72)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    for (final direction in [-1.0, 1.0]) {
+      final x = headCenter.dx + direction * radius * 0.34;
+      canvas.drawLine(
+        Offset(x - radius * 0.11, headCenter.dy - radius * 0.20),
+        Offset(x + radius * 0.11, headCenter.dy - radius * 0.23),
+        brow,
+      );
+    }
+    final eyeWhite = Paint()..color = Colors.white;
+    final eyeDark = Paint()..color = const Color(0xFF24364B);
+    for (final direction in [-1.0, 1.0]) {
+      final eye = headCenter + Offset(direction * radius * 0.34, radius * 0.02);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: eye,
+          width: radius * 0.28,
+          height: radius * 0.36,
+        ),
+        eyeWhite,
+      );
+      canvas.drawCircle(eye + Offset(0, radius * 0.02), radius * 0.10, eyeDark);
+      canvas.drawCircle(
+        eye + Offset(-radius * 0.025, -radius * 0.015),
+        radius * 0.035,
+        Paint()..color = Colors.white,
+      );
+    }
+    final nose = Paint()
+      ..color = const Color(0xFFBE7C5F).withValues(alpha: 0.62)
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      headCenter + Offset(0, radius * 0.12),
+      headCenter + Offset(radius * 0.04, radius * 0.19),
+      nose,
+    );
+    final cheek = Paint()
+      ..color = const Color(0xFFF08E9C).withValues(alpha: 0.28);
+    for (final direction in [-1.0, 1.0]) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: headCenter + Offset(direction * radius * 0.56, radius * 0.28),
+          width: radius * 0.24,
+          height: radius * 0.12,
+        ),
+        cheek,
+      );
+    }
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: headCenter + Offset(0, radius * 0.28),
+        width: radius * 0.48,
+        height: radius * 0.32,
+      ),
+      0.2,
+      2.75,
+      false,
+      Paint()
+        ..color = color.withValues(alpha: 0.82)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  void _drawOutline(Canvas canvas, Path path, Paint outline, bool dashed) {
+    if (!dashed) {
+      canvas.drawPath(path, outline);
+      return;
+    }
+    for (final metric in path.computeMetrics()) {
+      for (var offset = 0.0; offset < metric.length; offset += 8) {
+        canvas.drawPath(
+          metric.extractPath(offset, (offset + 4).clamp(0, metric.length)),
+          outline,
+        );
+      }
+    }
+  }
+
+  void _drawCircleOutline(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    Paint outline,
+    bool dashed,
+  ) {
+    if (!dashed) {
+      canvas.drawCircle(center, radius, outline);
+      return;
+    }
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    const segments = 18;
+    for (var i = 0; i < segments; i++) {
+      if (i.isEven) {
+        canvas.drawArc(
+          rect,
+          i * 3.141592653589793 * 2 / segments,
+          3.141592653589793 * 2 / segments * 0.72,
+          false,
+          outline,
+        );
+      }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _ChildSilhouettePainter oldDelegate) =>
-      oldDelegate.accent != accent ||
+  bool shouldRepaint(covariant _LayeredChildPainter oldDelegate) =>
+      oldDelegate.isBoy != isBoy ||
+      oldDelegate.ageMonths != ageMonths ||
+      oldDelegate.childColor != childColor ||
+      oldDelegate.referenceColor != referenceColor ||
       oldDelegate.heightRatio != heightRatio ||
       oldDelegate.weightRatio != weightRatio ||
       oldDelegate.headRatio != headRatio;

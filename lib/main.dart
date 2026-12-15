@@ -10,12 +10,14 @@ import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/clinic_patient_repository.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
+import 'package:hospmaster/clinic/pediatric_accounts_view.dart';
 import 'package:hospmaster/clinic/pediatric_patient_profile_page.dart';
 import 'package:hospmaster/clinic/pediatric_vaccinations.dart';
 import 'package:hospmaster/clinic/plastic_surgery_photo_gallery.dart';
 import 'package:hospmaster/clinic/plastic_surgery_patient_profile_page.dart';
 import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
+import 'package:hospmaster/shared/contact_us_page.dart';
 import 'package:hospmaster/shared/install_app_buttons.dart';
 import 'package:hospmaster/shared/offline_sync_banner.dart';
 import 'package:hospmaster/shared/offline_sync_store.dart';
@@ -70,7 +72,7 @@ enum ObgynMainTab { visits, visitReason }
 
 enum ObgynPatientTab { antenatal, gynecology, postnatal, fertility }
 
-enum PediatricMainTab { visits, allPatients, vaccinations }
+enum PediatricMainTab { visits, allPatients, vaccinations, accounts, revenue }
 
 enum ObgynDateFilter { today, week, month, custom }
 
@@ -205,6 +207,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   final List<PediatricPatient> _pediatricPatients = [];
   PediatricMainTab _pediatricMainTab = PediatricMainTab.visits;
   bool _pediatricUpcomingOnly = false;
+  bool _canViewPediatricAccounts = true;
   String _pediatricPatientSearch = '';
   final TextEditingController _pediatricPatientSearchController =
       TextEditingController();
@@ -497,6 +500,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     final controls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        ContactUsButton(isArabic: _isArabic, iconOnly: true),
         InstallAppButtons(isArabic: _isArabic),
         IconButton(
           tooltip: tr('العودة إلى الأوضاع', 'Back to modes'),
@@ -1737,7 +1741,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   colors: const [Color(0xFF29A3F0), Color(0xFF0F5FA8)],
                   onTap: () async {
                     if (await _ensureDoctorName() && mounted) {
+                      final canViewAccounts = await ServiceAccessRepository()
+                          .canViewAccounts(HospService.pediatricsClinic.key);
+                      if (!mounted) return;
                       setState(() {
+                        _canViewPediatricAccounts = canViewAccounts;
                         _openClinic = ClinicKind.pediatrics;
                         _pediatricMainTab = PediatricMainTab.visits;
                         _pediatricUpcomingOnly = false;
@@ -1933,27 +1941,6 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ] else ...[
           Row(
             children: [
-              backButton,
-              if (_doctorName?.isNotEmpty == true) ...[
-                const SizedBox(width: 2),
-                Icon(Icons.medical_services_outlined, size: 16, color: accent),
-                const SizedBox(width: 4),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 100),
-                  child: Text(
-                    'د. $_doctorName',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              const SizedBox(width: 4),
               Expanded(
                 child: SizedBox(
                   height: 48,
@@ -2579,30 +2566,38 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   }
 
   Widget _pediatricPatientsManager() {
-    const tabs = <(PediatricMainTab, String, String)>[
-      (PediatricMainTab.visits, "Today's visits", 'زيارات اليوم'),
-      (PediatricMainTab.allPatients, 'All children', 'كل الأطفال'),
-      (PediatricMainTab.vaccinations, 'Vaccination review', 'مراجعة التطعيمات'),
+    const tabs = <(PediatricMainTab, IconData, String, String)>[
+      (
+        PediatricMainTab.visits,
+        Icons.today_rounded,
+        "Today's visits",
+        'زيارات اليوم',
+      ),
+      (
+        PediatricMainTab.allPatients,
+        Icons.groups_rounded,
+        'All children',
+        'كل الأطفال',
+      ),
+      (
+        PediatricMainTab.vaccinations,
+        Icons.vaccines_rounded,
+        'Vaccines',
+        'التطعيمات',
+      ),
+      (
+        PediatricMainTab.accounts,
+        Icons.bar_chart_rounded,
+        'Statistics',
+        'الإحصائيات',
+      ),
+      (
+        PediatricMainTab.revenue,
+        Icons.payments_rounded,
+        'Revenue',
+        'الإيرادات',
+      ),
     ];
-    final today = DateTime.now();
-    final todayKey = DateTime(today.year, today.month, today.day);
-    final todayVisits = _pediatricPatients.where((patient) {
-      final date = patient.createdAt ?? today;
-      return DateTime(date.year, date.month, date.day) == todayKey;
-    }).length;
-    final upcomingFollowUps = _pediatricPatients
-        .where(
-          (patient) =>
-              patient.followUpDate != null &&
-              !patient.followUpDate!.isBefore(todayKey),
-        )
-        .length;
-    final completeVaccinations = _pediatricPatients
-        .where(
-          (patient) =>
-              patient.vaccinationStatus == PediatricVaccinationStatus.upToDate,
-        )
-        .length;
     final patients = _pediatricPatientsForCurrentView();
 
     return Column(
@@ -2691,190 +2686,184 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final gap = 8.0;
-                      final columns = constraints.maxWidth >= 600 ? 3 : 2;
-                      final width =
-                          (constraints.maxWidth - gap * (columns - 1)) /
-                          columns;
-                      return Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: [
-                          SizedBox(
-                            width: width,
-                            child: _obgynHeaderStat(
-                              tr('زيارات اليوم', 'Today'),
-                              '$todayVisits',
-                              Icons.today_rounded,
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        for (final (tab, icon, label, arabicLabel)
+                            in tabs.where(
+                              (t) =>
+                                  _canViewPediatricAccounts ||
+                                  (t.$1 != PediatricMainTab.accounts &&
+                                      t.$1 != PediatricMainTab.revenue),
+                            ))
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () =>
+                                  setState(() => _pediatricMainTab = tab),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _pediatricMainTab == tab
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: _pediatricMainTab == tab
+                                      ? [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.18,
+                                            ),
+                                            blurRadius: 8,
+                                            offset: const Offset(0, 3),
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      icon,
+                                      size: 20,
+                                      color: _pediatricMainTab == tab
+                                          ? _pediatricSky
+                                          : Colors.white,
+                                    ),
+                                    const SizedBox(height: 3),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        _isArabic ? arabicLabel : label,
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          color: _pediatricMainTab == tab
+                                              ? const Color(0xFF0F5FA8)
+                                              : Colors.white.withValues(
+                                                  alpha: 0.9,
+                                                ),
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                          SizedBox(
-                            width: width,
-                            child: _obgynHeaderStat(
-                              tr('مراجعات قادمة', 'Follow-ups'),
-                              '$upcomingFollowUps',
-                              Icons.event_available_rounded,
-                            ),
-                          ),
-                          SizedBox(
-                            width: width,
-                            child: _obgynHeaderStat(
-                              tr('تطعيمات مكتملة', 'Vaccines complete'),
-                              '$completeVaccinations',
-                              Icons.vaccines_rounded,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
+                      ],
+                    ),
                   ),
                 ],
               ),
             ],
           ),
         ),
-        Row(
-          children: [
-            for (final (tab, label, arabicLabel) in tabs)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 6),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => setState(() => _pediatricMainTab = tab),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _pediatricMainTab == tab
-                            ? _pediatricSky.withValues(alpha: 0.14)
-                            : const Color(0xFFF4F6F9),
-                        border: Border.all(
-                          color: _pediatricMainTab == tab
-                              ? _pediatricSky.withValues(alpha: 0.5)
-                              : const Color(0xFFE2E8F0),
-                        ),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            label,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: _pediatricMainTab == tab
-                                  ? _pediatricSky
-                                  : const Color(0xFF52657A),
-                              fontWeight: FontWeight.w800,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            arabicLabel,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: _pediatricMainTab == tab
-                                  ? _pediatricSky
-                                  : const Color(0xFF52657A),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilterChip(
-              label: Text(tr('كل الزيارات', 'All visits')),
-              selected: !_pediatricUpcomingOnly,
-              onSelected: (_) => setState(() => _pediatricUpcomingOnly = false),
-              selectedColor: const Color(0xFFEAF5FC),
-            ),
-            FilterChip(
-              label: Text(tr('لديهم مراجعة قادمة', 'Upcoming follow-up')),
-              selected: _pediatricUpcomingOnly,
-              onSelected: (_) => setState(() => _pediatricUpcomingOnly = true),
-              selectedColor: const Color(0xFFEAF5FC),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        if (_clinicRecordsError case final error?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Column(
-              children: [
-                Text(
-                  error,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFFB42318)),
-                ),
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: _loadOtherClinicPatients,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(tr('إعادة المحاولة', 'Retry')),
-                ),
-              ],
-            ),
-          ),
-        if (patients.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 34),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.child_care_rounded,
-                  size: 52,
-                  color: _pediatricSky.withValues(alpha: 0.34),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  tr('لا توجد ملفات مطابقة.', 'No matching child files.'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF718096)),
-                ),
-              ],
-            ),
+        if (_pediatricMainTab == PediatricMainTab.accounts)
+          PediatricAccountsView(
+            patients: _pediatricPatients,
+            isArabic: _isArabic,
+          )
+        else if (_pediatricMainTab == PediatricMainTab.revenue)
+          PediatricRevenueView(
+            patients: _pediatricPatients,
+            isArabic: _isArabic,
           )
         else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 760 ? 2 : 1;
-              final gap = 12.0;
-              final width =
-                  (constraints.maxWidth - gap * (columns - 1)) / columns;
-              return Wrap(
-                spacing: gap,
-                runSpacing: 0,
-                children: [
-                  for (final patient in patients)
-                    SizedBox(width: width, child: _pediatricTile(patient)),
-                ],
-              );
-            },
-          ),
+          ..._pediatricListSection(patients),
       ],
     );
+  }
+
+  List<Widget> _pediatricListSection(List<PediatricPatient> patients) {
+    return [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilterChip(
+            label: Text(tr('كل الزيارات', 'All visits')),
+            selected: !_pediatricUpcomingOnly,
+            onSelected: (_) => setState(() => _pediatricUpcomingOnly = false),
+            selectedColor: const Color(0xFFEAF5FC),
+          ),
+          FilterChip(
+            label: Text(tr('لديهم مراجعة قادمة', 'Upcoming follow-up')),
+            selected: _pediatricUpcomingOnly,
+            onSelected: (_) => setState(() => _pediatricUpcomingOnly = true),
+            selectedColor: const Color(0xFFEAF5FC),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      if (_clinicRecordsError case final error?)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Column(
+            children: [
+              Text(
+                error,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFB42318)),
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _loadOtherClinicPatients,
+                icon: const Icon(Icons.refresh),
+                label: Text(tr('إعادة المحاولة', 'Retry')),
+              ),
+            ],
+          ),
+        ),
+      if (patients.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 34),
+          child: Column(
+            children: [
+              Icon(
+                Icons.child_care_rounded,
+                size: 52,
+                color: _pediatricSky.withValues(alpha: 0.34),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                tr('لا توجد ملفات مطابقة.', 'No matching child files.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFF718096)),
+              ),
+            ],
+          ),
+        )
+      else
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = constraints.maxWidth >= 760 ? 2 : 1;
+            final gap = 12.0;
+            final width =
+                (constraints.maxWidth - gap * (columns - 1)) / columns;
+            return Wrap(
+              spacing: gap,
+              runSpacing: 0,
+              children: [
+                for (final patient in patients)
+                  SizedBox(width: width, child: _pediatricTile(patient)),
+              ],
+            );
+          },
+        ),
+    ];
   }
 
   List<PediatricPatient> _pediatricPatientsForCurrentView() {
@@ -2887,13 +2876,23 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         return false;
       }
       if (_pediatricMainTab == PediatricMainTab.visits) {
-        final date = patient.createdAt ?? today;
-        if (DateTime(date.year, date.month, date.day) != today) return false;
+        if (!_pediatricVisitedOn(patient, today)) return false;
       }
-      if (_pediatricMainTab == PediatricMainTab.vaccinations &&
-          patient.vaccinationStatus != PediatricVaccinationStatus.needsReview &&
-          patient.completedVaccinationIds.isEmpty) {
-        return false;
+      if (_pediatricMainTab == PediatricMainTab.vaccinations) {
+        final age = patient.age();
+        final hasDueDose =
+            age != null &&
+            dueWhoVaccineDoses(
+              ageMonths: age.$1 * 12 + age.$2 + age.$3 / 30.4,
+              completedIds: patient.completedVaccinationIds.toSet(),
+            ).isNotEmpty;
+        if (patient.vaccinationStatus !=
+                PediatricVaccinationStatus.needsReview &&
+            patient.completedVaccinationIds.isEmpty &&
+            patient.additionalVaccinations.isEmpty &&
+            !hasDueDose) {
+          return false;
+        }
       }
       return true;
     });
@@ -2908,6 +2907,21 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
               patient.diagnosis.toLowerCase().contains(query),
         )
         .toList();
+  }
+
+  bool _pediatricVisitedOn(PediatricPatient patient, DateTime day) {
+    final visited = patient.visits.any(
+      (visit) =>
+          visit.date.year == day.year &&
+          visit.date.month == day.month &&
+          visit.date.day == day.day,
+    );
+    if (visited) return true;
+    final created = patient.createdAt;
+    return created != null &&
+        created.year == day.year &&
+        created.month == day.month &&
+        created.day == day.day;
   }
 
   Widget _obgynPatientsManager() {
@@ -3408,14 +3422,27 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     setState(() => _clinicPatients[index] = updated);
   }
 
-  Future<void> _editPediatricPatient(PediatricPatient current) async {
+  Future<void> _editPediatricPatient(
+    PediatricPatient current, {
+    bool newVisit = false,
+  }) async {
     var updated = await Navigator.of(context).push<PediatricPatient>(
       MaterialPageRoute(
-        builder: (_) =>
-            PediatricPatientFormPage(isArabic: _isArabic, patient: current),
+        builder: (_) => PediatricPatientFormPage(
+          isArabic: _isArabic,
+          patient: current,
+          newVisit: newVisit,
+        ),
       ),
     );
     if (updated == null || !mounted) return;
+    await _savePediatricPatientUpdate(current, updated);
+  }
+
+  Future<void> _savePediatricPatientUpdate(
+    PediatricPatient current,
+    PediatricPatient updated,
+  ) async {
     if (!widget.isGuest) {
       try {
         final row = await _clinicPatientRepository.savePatient(
@@ -3449,7 +3476,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             identical(patient, current) ||
             (current.id != null && patient.id == current.id),
       );
-      if (index >= 0) _pediatricPatients[index] = updated!;
+      if (index >= 0) _pediatricPatients[index] = updated;
     });
   }
 
@@ -3510,6 +3537,28 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   Navigator.of(context).pop();
                   _editPediatricPatient(child);
                 },
+                onNewVisit: () {
+                  Navigator.of(context).pop();
+                  _editPediatricPatient(child, newVisit: true);
+                },
+                onAddAdditionalVaccination: (vaccination) {
+                  Navigator.of(context).pop();
+                  final updated = PediatricPatient.fromJson({
+                    'id': child.id,
+                    'patient_name': child.name,
+                    'created_at': child.createdAt?.toIso8601String(),
+                    'details': {
+                      ...child.toJson(),
+                      'additional_vaccinations': [
+                        ...child.additionalVaccinations.map(
+                          (item) => item.toJson(),
+                        ),
+                        vaccination.toJson(),
+                      ],
+                    },
+                  });
+                  _savePediatricPatientUpdate(child, updated);
+                },
               ),
             ),
           ),
@@ -3566,6 +3615,46 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                                 color: Colors.white.withValues(alpha: 0.92),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (child.visitType.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          switch (child.visitType) {
+                            'exam' => tr('كشف', 'Examination'),
+                            'follow_up' => tr('متابعة', 'Follow-up'),
+                            _ => tr('أخرى', 'Other'),
+                          },
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                      if (child.address.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.location_on_outlined,
+                              size: 14,
+                              color: Colors.white.withValues(alpha: 0.84),
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                child.address,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],

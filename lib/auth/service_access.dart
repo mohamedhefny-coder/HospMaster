@@ -422,6 +422,30 @@ String formatLastSeen(DateTime? lastSeen, bool isArabic, {DateTime? now}) {
   return '${local.year}-${two(local.month)}-${two(local.day)}';
 }
 
+class WorkspaceMember {
+  const WorkspaceMember({
+    required this.accessId,
+    required this.email,
+    required this.isOwner,
+    required this.isMe,
+    required this.canViewAccounts,
+  });
+
+  factory WorkspaceMember.fromRow(Map<String, dynamic> row) => WorkspaceMember(
+    accessId: row['access_id'].toString(),
+    email: row['email'] as String? ?? '',
+    isOwner: row['is_owner'] as bool? ?? false,
+    isMe: row['is_me'] as bool? ?? false,
+    canViewAccounts: row['can_view_accounts'] as bool? ?? true,
+  );
+
+  final String accessId;
+  final String email;
+  final bool isOwner;
+  final bool isMe;
+  final bool canViewAccounts;
+}
+
 /// What the signed-in user is allowed to open.
 class ServiceAccess {
   const ServiceAccess({
@@ -790,6 +814,38 @@ class ServiceAccessRepository {
       for (final row in rows)
         ServiceWorkspace.fromRow(Map<String, dynamic>.from(row as Map)),
     ];
+  }
+
+  Future<List<WorkspaceMember>> workspaceMembers(String service) async {
+    final rows = await _client.rpc(
+      'workspace_members',
+      params: {'p_service': service},
+    );
+    return [
+      for (final row in rows as List)
+        WorkspaceMember.fromRow(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  Future<void> setMemberAccountsPermission(String accessId, bool allowed) =>
+      _client.rpc(
+        'set_member_accounts_permission',
+        params: {'p_access_id': accessId, 'p_allowed': allowed},
+      );
+
+  /// Whether the signed-in user may open the Statistics and Revenue tabs.
+  /// Defaults to true when signed out or when the migration is not applied.
+  Future<bool> canViewAccounts(String service) async {
+    if (_user == null) return true;
+    try {
+      final result = await _client.rpc(
+        'my_accounts_permission',
+        params: {'p_service': service},
+      );
+      return result != false;
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<String> currentWorkspaceId(String service) async {
