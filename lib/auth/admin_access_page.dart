@@ -22,6 +22,8 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
   List<RegisteredUser> _registered = const [];
   String? _error;
   String _query = '';
+  ServiceCategory? _category;
+  AccessStatus _statusFilter = AccessStatus.pending;
   bool _busy = false;
 
   String tr(String ar, String en) => widget.isArabic ? ar : en;
@@ -160,8 +162,9 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     ];
     final pending = [
       for (final entry in entries ?? <ServiceAccessEntry>[])
-        if (entry.status == AccessStatus.pending &&
+        if (entry.status == _statusFilter &&
             entry.service != null &&
+            (_category == null || _category!.includes(entry.service!)) &&
             _matches(
               '${entry.email} ${entry.service!.label(widget.isArabic)} '
               '${entry.workspaceName ?? ''} ${entry.workspaceCode ?? ''}',
@@ -481,7 +484,142 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     );
   }
 
+  Future<void> _bulkSet(
+    List<ServiceAccessEntry> entries,
+    AccessStatus status,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          status == AccessStatus.approved
+              ? tr('قبول كل الطلبات', 'Approve all requests')
+              : tr('رفض كل الطلبات', 'Decline all requests'),
+        ),
+        content: Text(
+          tr(
+            'سيتم تطبيق ذلك على ${entries.length} طلب.',
+            'This applies to ${entries.length} requests.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('تأكيد', 'Confirm')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() async {
+      for (final entry in entries) {
+        await _repository.setStatus(entry.id, status);
+      }
+    });
+  }
+
+  Widget _requestFilters(List<ServiceAccessEntry> visible) {
+    final all = _entries ?? const <ServiceAccessEntry>[];
+    int count(ServiceCategory? category, AccessStatus status) => all
+        .where(
+          (e) =>
+              e.service != null &&
+              e.status == status &&
+              (category == null || category.includes(e.service!)),
+        )
+        .length;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              ChoiceChip(
+                label: Text(
+                  '${tr('كل الأقسام', 'All sections')} '
+                  '(${count(null, _statusFilter)})',
+                ),
+                selected: _category == null,
+                onSelected: (_) => setState(() => _category = null),
+              ),
+              for (final category in ServiceCategory.values)
+                ChoiceChip(
+                  avatar: Icon(category.icon, size: 16),
+                  label: Text(
+                    '${category.label(widget.isArabic)} '
+                    '(${count(category, _statusFilter)})',
+                  ),
+                  selected: _category == category,
+                  onSelected: (_) => setState(() => _category = category),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final status in AccessStatus.values)
+                ChoiceChip(
+                  label: Text(
+                    '${status.label(widget.isArabic)} '
+                    '(${count(_category, status)})',
+                  ),
+                  selected: _statusFilter == status,
+                  selectedColor: _statusColor(status).withValues(alpha: 0.18),
+                  onSelected: (_) => setState(() => _statusFilter = status),
+                ),
+            ],
+          ),
+          if (visible.isNotEmpty && _statusFilter != AccessStatus.approved)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  if (_statusFilter == AccessStatus.pending)
+                    TextButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _bulkSet(visible, AccessStatus.rejected),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      label: Text(tr('رفض الكل', 'Decline all')),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFB91C1C),
+                      ),
+                    ),
+                  TextButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _bulkSet(visible, AccessStatus.approved),
+                    icon: const Icon(Icons.done_all_rounded, size: 18),
+                    label: Text(tr('قبول الكل', 'Approve all')),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _requestsTab(List<ServiceAccessEntry> pending) {
+    return Column(
+      children: [
+        _requestFilters(pending),
+        Expanded(child: _requestsList(pending)),
+      ],
+    );
+  }
+
+  Widget _requestsList(List<ServiceAccessEntry> pending) {
     if (pending.isEmpty) {
       return _EmptyAdminState(
         icon: _query.isEmpty
@@ -492,8 +630,8 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
             : tr('لا توجد نتائج مطابقة', 'No matching results'),
         message: _query.isEmpty
             ? tr(
-                'لا توجد طلبات وصول معلقة حالياً.',
-                'There are no pending access requests.',
+                'لا توجد طلبات في هذا القسم والحالة.',
+                'There are no requests for this section and status.',
               )
             : tr('جرّب كلمة بحث مختلفة.', 'Try a different search term.'),
       );
@@ -569,30 +707,70 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                OutlinedButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(
-                          () => _repository.setStatus(
-                            entry.id,
-                            AccessStatus.rejected,
+                if (entry.status != AccessStatus.pending)
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => _repository.remove(entry.id)),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: Text(tr('حذف', 'Delete')),
+                  ),
+                if (entry.status == AccessStatus.rejected)
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(
+                            () => _repository.setStatus(
+                              entry.id,
+                              AccessStatus.pending,
+                            ),
                           ),
-                        ),
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  label: Text(tr('رفض الطلب', 'Decline')),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFB91C1C),
-                    side: const BorderSide(color: Color(0xFFF1C7C7)),
+                    icon: const Icon(Icons.undo_rounded, size: 18),
+                    label: Text(tr('إعادة للمراجعة', 'Reopen')),
                   ),
-                ),
-                FilledButton.icon(
-                  onPressed: _busy ? null : () => _approveRequest(entry),
-                  icon: const Icon(Icons.check_rounded, size: 18),
-                  label: Text(tr('مراجعة وقبول', 'Review & approve')),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF087F75),
+                if (entry.status == AccessStatus.approved)
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(
+                            () => _repository.setStatus(
+                              entry.id,
+                              AccessStatus.rejected,
+                            ),
+                          ),
+                    icon: const Icon(Icons.block_rounded, size: 18),
+                    label: Text(tr('سحب الصلاحية', 'Revoke')),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB91C1C),
+                      side: const BorderSide(color: Color(0xFFF1C7C7)),
+                    ),
                   ),
-                ),
+                if (entry.status == AccessStatus.pending)
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(
+                            () => _repository.setStatus(
+                              entry.id,
+                              AccessStatus.rejected,
+                            ),
+                          ),
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    label: Text(tr('رفض الطلب', 'Decline')),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB91C1C),
+                      side: const BorderSide(color: Color(0xFFF1C7C7)),
+                    ),
+                  ),
+                if (entry.status != AccessStatus.approved)
+                  FilledButton.icon(
+                    onPressed: _busy ? null : () => _approveRequest(entry),
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: Text(tr('مراجعة وقبول', 'Review & approve')),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF087F75),
+                    ),
+                  ),
               ],
             ),
           ],

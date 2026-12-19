@@ -11,8 +11,8 @@ void main() {
     ),
     (
       SpecialtyClinicType.internalMedicine,
-      'internal-blood-pressure',
-      'ضغط الدم (مم زئبق)',
+      'internalMedicine-blood-pressure',
+      'ضغط الدم (انقباضي/انبساطي)',
     ),
     (
       SpecialtyClinicType.nutrition,
@@ -59,6 +59,268 @@ void main() {
       expect(find.text(title), findsOneWidget);
     });
   }
+
+  testWidgets('dermatology personal fields and WhatsApp sync are available', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SpecialtyClinicPatientFormPage(
+          type: SpecialtyClinicType.dermatology,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('specialty-patient-name')), findsOneWidget);
+    expect(find.byKey(const Key('plastic-age-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('specialty-phone')), findsOneWidget);
+    expect(find.byKey(const Key('specialty-whatsapp')), findsOneWidget);
+    expect(find.byKey(const Key('specialty-address')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('specialty-phone')),
+      '01012345678',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const Key('specialty-whatsapp')))
+          .controller
+          ?.text,
+      '01012345678',
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('specialty-whatsapp')),
+      '01111111111',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+            find.byKey(const Key('specialty-same-whatsapp')),
+          )
+          .value,
+      isFalse,
+    );
+  });
+
+  testWidgets('dermatology vitals combine blood pressure and compute BMI', (
+    tester,
+  ) async {
+    SpecialtyClinicPatient? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                saved = await Navigator.of(context)
+                    .push<SpecialtyClinicPatient>(
+                      MaterialPageRoute(
+                        builder: (_) => const SpecialtyClinicPatientFormPage(
+                          type: SpecialtyClinicType.dermatology,
+                        ),
+                      ),
+                    );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('specialty-patient-name')),
+      'مريض',
+    );
+    Future<void> enter(String key, String text) async {
+      final finder = find.byKey(Key(key));
+      await tester.scrollUntilVisible(
+        finder,
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.enterText(finder, text);
+    }
+
+    await enter('dermatology-blood-pressure-systolic', '120');
+    await tester.enterText(
+      find.byKey(const Key('dermatology-blood-pressure-diastolic')),
+      '80',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('plastic-pulse')), findsNothing);
+    final weight = find.widgetWithText(TextFormField, 'الوزن (كجم)');
+    final height = find.widgetWithText(TextFormField, 'الطول (سم)');
+    await tester.ensureVisible(weight);
+    await tester.enterText(weight, '72');
+    await tester.enterText(height, '180');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('plastic-bmi-value'))).data,
+      '22.2',
+    );
+    await tester.ensureVisible(find.text('حفظ ملف المريض'));
+    await tester.tap(find.text('حفظ ملف المريض'));
+    await tester.pumpAndSettle();
+    expect(saved?.bloodPressure, '120/80');
+    expect(saved?.bmi, closeTo(22.22, 0.01));
+  });
+
+  testWidgets('dermatology exam findings are saved with the patient', (
+    tester,
+  ) async {
+    SpecialtyClinicPatient? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                saved = await Navigator.of(context)
+                    .push<SpecialtyClinicPatient>(
+                      MaterialPageRoute(
+                        builder: (_) => const SpecialtyClinicPatientFormPage(
+                          type: SpecialtyClinicType.dermatology,
+                        ),
+                      ),
+                    );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('specialty-patient-name')),
+      'مريض',
+    );
+    Future<void> reveal(String key) async {
+      await tester.scrollUntilVisible(
+        find.byKey(Key(key)),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    await reveal('derm-area-Face');
+    await tester.tap(find.byKey(const Key('derm-area-Face')));
+    await reveal('derm-lesion-Papules');
+    await tester.tap(find.byKey(const Key('derm-lesion-Papules')));
+    await tester.pumpAndSettle();
+    await reveal('dermatology-severity-score');
+    await tester.enterText(
+      find.byKey(const Key('dermatology-severity-score')),
+      '12.5',
+    );
+    await tester.ensureVisible(find.text('حفظ ملف المريض'));
+    await tester.tap(find.text('حفظ ملف المريض'));
+    await tester.pumpAndSettle();
+
+    final exam = SpecialtyClinicPatient.fromJson({
+      'patient_name': 'مريض',
+      'service': 'dermatology_clinic',
+      'details': saved!.toJson(),
+    }).dermatology;
+    expect(exam.bodyAreas, ['الوجه']);
+    expect(exam.lesionTypes, ['حطاطات']);
+    expect(exam.severityScore, '12.5');
+  });
+
+  testWidgets('dermatology complaints support multiple and custom choices', (
+    tester,
+  ) async {
+    SpecialtyClinicPatient? savedPatient;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  savedPatient = await Navigator.of(context)
+                      .push<SpecialtyClinicPatient>(
+                        MaterialPageRoute(
+                          builder: (_) => const SpecialtyClinicPatientFormPage(
+                            type: SpecialtyClinicType.dermatology,
+                          ),
+                        ),
+                      );
+                },
+                child: const Text('Open dermatology form'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open dermatology form'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('specialty-patient-name')),
+      'مريض جلدية',
+    );
+
+    final dropdown = find.byKey(const Key('dermatology-complaints-dropdown'));
+    await tester.scrollUntilVisible(
+      dropdown,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dermatology-complaint-حب الشباب')));
+    await tester.tap(
+      find.byKey(const Key('dermatology-complaint-حساسية جلدية')),
+    );
+    await tester.tap(find.byKey(const Key('dermatology-add-complaint')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('dermatology-new-complaint-field')),
+      'جفاف شديد بالبشرة',
+    );
+    await tester.tap(find.text('إضافة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تم'));
+    await tester.pumpAndSettle();
+
+    final onset = find.byKey(const Key('complaint-onset'));
+    await tester.scrollUntilVisible(
+      onset,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(onset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('مفاجئة · Sudden').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('complaint-course-up')));
+    await tester.enterText(
+      find.byKey(const Key('complaint-duration-value')),
+      '3',
+    );
+
+    await tester.ensureVisible(find.text('حفظ ملف المريض'));
+    await tester.tap(find.text('حفظ ملف المريض'));
+    await tester.pumpAndSettle();
+    expect(savedPatient?.complaint, contains('حب الشباب'));
+    expect(savedPatient?.complaint, contains('حساسية جلدية'));
+    expect(savedPatient?.complaint, contains('جفاف شديد بالبشرة'));
+    expect(savedPatient?.complaint, contains('البداية: مفاجئة'));
+    expect(savedPatient?.complaint, contains('المسار: متزايدة ↑'));
+    expect(savedPatient?.duration, '3 أيام');
+  });
 
   testWidgets(
     'plastic surgery layout pairs fields and places visit after vitals',

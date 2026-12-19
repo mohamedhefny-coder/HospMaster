@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hospmaster/shared/clinical_form_fields.dart';
 import 'package:hospmaster/surgery/custom_field_options.dart';
 
 import 'pediatric_vaccinations.dart';
@@ -429,6 +430,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
   final _ageDays = TextEditingController();
   bool _ageOpen = false;
   final _complaint = TextEditingController();
+  final _complaintDetails = ComplaintDetailsController();
   final _diagnosis = TextEditingController();
   final _weight = TextEditingController();
   final _height = TextEditingController();
@@ -464,6 +466,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
   Set<String> _completedVaccinationIds = {};
   final List<PediatricAdditionalVaccination> _additionalVaccinations = [];
   bool _syncingAge = false;
+  bool _sameWhatsappAsPhone = true;
 
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
@@ -479,6 +482,10 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
       _name.text = patient.name;
       _phone.text = patient.phone;
       _whatsapp.text = patient.whatsapp;
+      _sameWhatsappAsPhone =
+          patient.whatsapp.trim().isEmpty ||
+          patient.whatsapp.trim() == patient.phone.trim();
+      if (_sameWhatsappAsPhone) _whatsapp.text = patient.phone;
       _address.text = patient.address;
       _visitType = widget.newVisit ? '' : patient.visitType;
       _complaint.text = patient.complaint;
@@ -550,6 +557,23 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
 
   String detailsFormulaFeeding(PediatricPatient patient) =>
       patient.formulaFeeding;
+
+  void _phoneChanged(String value) {
+    if (_sameWhatsappAsPhone) _whatsapp.text = value;
+  }
+
+  void _whatsappChanged(String value) {
+    if (_sameWhatsappAsPhone && value != _phone.text) {
+      setState(() => _sameWhatsappAsPhone = false);
+    }
+  }
+
+  void _setSameWhatsappAsPhone(bool value) {
+    setState(() {
+      _sameWhatsappAsPhone = value;
+      if (value) _whatsapp.text = _phone.text;
+    });
+  }
 
   void _ageChanged() {
     if (_syncingAge) return;
@@ -639,6 +663,7 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     ]) {
       c.dispose();
     }
+    _complaintDetails.dispose();
     _complaintFocus.dispose();
     _diagnosisFocus.dispose();
     _medicalHistoryFocus.dispose();
@@ -654,7 +679,10 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     ];
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final complaint = _complaint.text.trim();
+    final complaint = _complaintDetails.appendTo(
+      _complaint.text,
+      isArabic: _ar,
+    );
     final diagnosis = _diagnosis.text.trim();
     final weight = _weight.text.trim();
     final height = _height.text.trim();
@@ -1211,6 +1239,8 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                                 tr('رقم الهاتف', 'Phone'),
                                 Icons.phone_outlined,
                                 keyboard: TextInputType.phone,
+                                fieldKey: const Key('pediatric-phone'),
+                                onChanged: _phoneChanged,
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -1220,9 +1250,31 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                                 tr('رقم واتساب', 'WhatsApp number'),
                                 Icons.chat_outlined,
                                 keyboard: TextInputType.phone,
+                                fieldKey: const Key('pediatric-whatsapp'),
+                                onChanged: _whatsappChanged,
                               ),
                             ),
                           ],
+                        ),
+                        CheckboxListTile(
+                          key: const Key('pediatric-same-whatsapp'),
+                          value: _sameWhatsappAsPhone,
+                          onChanged: (value) =>
+                              _setSameWhatsappAsPhone(value ?? false),
+                          activeColor: _sky,
+                          contentPadding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(
+                            tr(
+                              'رقم واتساب هو نفس رقم الهاتف',
+                              'WhatsApp is the same as phone',
+                            ),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                         _field(
                           _address,
@@ -1279,6 +1331,11 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
                         _complaintOptions,
                         tr('الشكوى بالتفصيل', 'Complaint details'),
                         Icons.notes_rounded,
+                      ),
+                      ComplaintDetailsFields(
+                        controller: _complaintDetails,
+                        isArabic: _ar,
+                        color: _sky,
                       ),
                       _suggestField(
                         _diagnosis,
@@ -1880,11 +1937,13 @@ class _PediatricPatientFormPageState extends State<PediatricPatientFormPage> {
     Key? fieldKey,
     FocusNode? focusNode,
     String? suffixText,
+    ValueChanged<String>? onChanged,
   }) {
     return TextFormField(
       key: fieldKey,
       controller: controller,
       focusNode: focusNode,
+      onChanged: onChanged,
       keyboardType: decimal
           ? const TextInputType.numberWithOptions(decimal: true)
           : keyboard,

@@ -16,8 +16,10 @@ class PlasticSurgeryPhotoGallery extends StatefulWidget {
     required this.repository,
     required this.isArabic,
     required this.onPatientChanged,
+    this.service = 'plastic_surgery_clinic',
   });
 
+  final String service;
   final SpecialtyClinicPatient patient;
   final ClinicPatientRepository repository;
   final bool isArabic;
@@ -44,7 +46,10 @@ class _PlasticSurgeryPhotoGalleryState
 
   Future<Uint8List> _loadPhoto(String path) => _photoLoads.putIfAbsent(
     path,
-    () => widget.repository.loadPlasticSurgeryPhoto(path),
+    () => widget.repository.loadPlasticSurgeryPhoto(
+      path,
+      service: widget.service,
+    ),
   );
 
   Future<SpecialtyClinicPatient> _save(SpecialtyClinicPatient patient) async {
@@ -55,7 +60,7 @@ class _PlasticSurgeryPhotoGalleryState
       );
     }
     final row = await widget.repository.savePatient(
-      service: 'plastic_surgery_clinic',
+      service: widget.service,
       name: patient.name,
       details: patient.toJson(),
       id: id,
@@ -70,7 +75,7 @@ class _PlasticSurgeryPhotoGalleryState
   ) => SpecialtyClinicPatient.fromJson({
     'id': patient.id,
     'patient_name': patient.name,
-    'service': 'plastic_surgery_clinic',
+    'service': widget.service,
     'created_at': patient.createdAt?.toIso8601String(),
     'details': {
       ...patient.toJson(),
@@ -119,6 +124,7 @@ class _PlasticSurgeryPhotoGalleryState
       fileName: file.name,
       bytes: bytes,
       contentType: contentType,
+      service: widget.service,
     );
   }
 
@@ -145,7 +151,9 @@ class _PlasticSurgeryPhotoGalleryState
     } on Exception catch (error) {
       if (uploadedPath != null) {
         try {
-          await widget.repository.removePlasticSurgeryPhotos([uploadedPath]);
+          await widget.repository.removePlasticSurgeryPhotos([
+            uploadedPath,
+          ], service: widget.service);
         } on Exception catch (cleanupError) {
           _showError(cleanupError);
         }
@@ -185,13 +193,17 @@ class _PlasticSurgeryPhotoGalleryState
       _applyPatient(saved);
       uploadedPath = null;
       if (previousPath != null) {
-        await widget.repository.removePlasticSurgeryPhotos([previousPath]);
+        await widget.repository.removePlasticSurgeryPhotos([
+          previousPath,
+        ], service: widget.service);
         _photoLoads.remove(previousPath);
       }
     } on Exception catch (error) {
       if (uploadedPath != null) {
         try {
-          await widget.repository.removePlasticSurgeryPhotos([uploadedPath]);
+          await widget.repository.removePlasticSurgeryPhotos([
+            uploadedPath,
+          ], service: widget.service);
         } on Exception catch (cleanupError) {
           _showError(cleanupError);
         }
@@ -244,7 +256,10 @@ class _PlasticSurgeryPhotoGalleryState
         if (comparison.beforeImagePath != null) comparison.beforeImagePath!,
         if (comparison.afterImagePath != null) comparison.afterImagePath!,
       ];
-      await widget.repository.removePlasticSurgeryPhotos(paths);
+      await widget.repository.removePlasticSurgeryPhotos(
+        paths,
+        service: widget.service,
+      );
       for (final path in paths) {
         _photoLoads.remove(path);
       }
@@ -311,7 +326,7 @@ class _PlasticSurgeryPhotoGalleryState
                     ),
                     Text(
                       tr(
-                        'مقارنات موثقة لمراحل التدخل الجراحي',
+                        'مقارنات موثقة لمراحل العلاج',
                         'Documented comparisons across treatment stages',
                       ),
                       style: const TextStyle(
@@ -392,8 +407,8 @@ class _PlasticSurgeryPhotoGalleryState
                   Text(
                     canEdit
                         ? tr(
-                            'ابدأ بإضافة صورة قبل التدخل',
-                            'Start with a pre-intervention photo',
+                            'ابدأ بإضافة صورة قبل العلاج',
+                            'Start with a pre-treatment photo',
                           )
                         : tr(
                             'احفظ ملف المريض لإضافة الصور',

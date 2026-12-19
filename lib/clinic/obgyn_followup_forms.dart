@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
+import 'package:hospmaster/shared/clinical_form_fields.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'obgyn_patient_form_page.dart';
 import 'obgyn_records.dart';
+import 'obgyn_ultrasound_import.dart';
 import 'package:hospmaster/surgery/custom_field_options.dart';
 
 const obgynVisitTypes = ['Antenatal', 'Gynecology', 'Postnatal', 'Fertility'];
@@ -194,9 +197,8 @@ class _VisitSheetState extends State<_VisitSheet> {
   static const _color = Color(0xFF7C4DFF);
 
   final _complaint = TextEditingController();
-  final _systolic = TextEditingController();
-  final _diastolic = TextEditingController();
-  final _diastolicFocus = FocusNode();
+  final _bloodPressure = TextEditingController();
+  final _complaintDetails = ComplaintDetailsController();
   final _pulse = TextEditingController();
   final _weight = TextEditingController();
   final _hemoglobin = TextEditingController();
@@ -237,8 +239,7 @@ class _VisitSheetState extends State<_VisitSheet> {
   void dispose() {
     for (final controller in [
       _complaint,
-      _systolic,
-      _diastolic,
+      _bloodPressure,
       _pulse,
       _weight,
       _hemoglobin,
@@ -246,32 +247,36 @@ class _VisitSheetState extends State<_VisitSheet> {
     ]) {
       controller.dispose();
     }
-    _diastolicFocus.dispose();
+    _complaintDetails.dispose();
     super.dispose();
   }
 
   String get _complaintValue {
-    if (_manualComplaint) return _complaint.text.trim();
+    String base = '';
+    if (_manualComplaint) {
+      base = _complaint.text.trim();
+    }
     for (final complaint
         in ObgynPatientFormPage.complaintsByVisit[_typeIndex]) {
-      if (complaint.$1 == _selectedComplaint) return complaint.$2;
-    }
-    if (_selectedComplaint case final selected?
-        when selected.startsWith('custom:')) {
-      final index = int.tryParse(selected.substring('custom:'.length));
-      final options = _customComplaints;
-      if (index != null && index >= 0 && index < options.length) {
-        return options[index];
+      if (complaint.$1 == _selectedComplaint) {
+        base = complaint.$2;
+        break;
       }
     }
-    return '';
+    if (base.isEmpty) {
+      if (_selectedComplaint case final selected?
+          when selected.startsWith('custom:')) {
+        final index = int.tryParse(selected.substring('custom:'.length));
+        final options = _customComplaints;
+        if (index != null && index >= 0 && index < options.length) {
+          base = options[index];
+        }
+      }
+    }
+    return _complaintDetails.appendTo(base, isArabic: true);
   }
 
-  String get _bpValue {
-    final systolic = _systolic.text.trim();
-    final diastolic = _diastolic.text.trim();
-    return diastolic.isEmpty ? systolic : '$systolic/$diastolic';
-  }
+  String get _bpValue => normalizeBloodPressure(_bloodPressure.text);
 
   Future<void> _addComplaint() async {
     final text = (await ObgynPatientFormPage.promptNewComplaint(
@@ -364,53 +369,35 @@ class _VisitSheetState extends State<_VisitSheet> {
             decoration: _decoration('اكتب الشكوى'),
           ),
         ],
+        ComplaintDetailsFields(
+          controller: _complaintDetails,
+          isArabic: true,
+          color: _color,
+        ),
       ],
     );
   }
 
   Widget _bpField() => Directionality(
     textDirection: TextDirection.ltr,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: TextField(
-            controller: _systolic,
-            keyboardType: TextInputType.number,
-            maxLength: 3,
-            decoration: _decoration(
-              'الضغط · BP (انقباضي)',
-            ).copyWith(counterText: ''),
-            onChanged: (value) {
-              if (value.length >= 3) _diastolicFocus.requestFocus();
-            },
-          ),
-        ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(10, 4, 10, 0),
-          child: Text(
-            '/',
-            style: TextStyle(
-              color: _color,
-              fontSize: 28,
-              fontWeight: FontWeight.w300,
-            ),
-          ),
-        ),
-        Expanded(
-          child: TextField(
-            controller: _diastolic,
-            focusNode: _diastolicFocus,
-            keyboardType: TextInputType.number,
-            maxLength: 3,
-            decoration: _decoration('انبساطي').copyWith(counterText: ''),
-          ),
-        ),
+    child: TextField(
+      controller: _bloodPressure,
+      keyboardType: TextInputType.text,
+      inputFormatters: [
+        BloodPressureInputFormatter(),
+        LengthLimitingTextInputFormatter(7),
       ],
+      decoration: _decoration('الضغط · BP (120/80)'),
     ),
   );
 
   void _save() {
+    if (!isValidBloodPressure(_bloodPressure.text)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('اكتب الضغط بالشكل 120/80')));
+      return;
+    }
     final antenatal = _type == 'Antenatal';
     Navigator.pop(
       context,
@@ -530,6 +517,7 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
   final _placenta = TextEditingController();
   final _findings = TextEditingController();
   DateTime _date = DateTime.now();
+  int? _gestationalDays;
   String? _presentation;
   List<XFile> _files = [];
 
@@ -564,12 +552,57 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
     }
   }
 
+  String _formatNumber(double value) =>
+      value == value.roundToDouble() ? value.toInt().toString() : '$value';
+
+  Future<void> _import() async {
+    final result = await showObgynUltrasoundImportSheet(
+      context,
+      patientLookup: widget.patient.phone.isNotEmpty
+          ? widget.patient.phone
+          : widget.patient.id ?? widget.patient.name,
+    );
+    if (!mounted || result == null) return;
+    void setNumber(TextEditingController controller, double? value) {
+      if (value != null) controller.text = _formatNumber(value);
+    }
+
+    setState(() {
+      if (result.scanDate != null) _date = result.scanDate!;
+      _gestationalDays = result.gestationalDays;
+      setNumber(_bpd, result.bpd);
+      setNumber(_hc, result.hc);
+      setNumber(_ac, result.ac);
+      setNumber(_fl, result.fl);
+      setNumber(_efw, result.efw);
+      setNumber(_afi, result.afi);
+      setNumber(_fundal, result.fundalHeight);
+      if (result.fetalHeartRate != null) {
+        _fhr.text = result.fetalHeartRate.toString();
+      }
+      if (result.placenta.isNotEmpty) _placenta.text = result.placenta;
+      if (result.findings.isNotEmpty) _findings.text = result.findings;
+      if (obgynPresentations.contains(result.presentation)) {
+        _presentation = result.presentation;
+      }
+      if (result.image != null) _files = [..._files, result.image!];
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'تم استخراج ${result.populatedFields} قيمة. راجعها قبل الحفظ.',
+        ),
+      ),
+    );
+  }
+
   void _save() {
     Navigator.pop(context, (
       ObgynUltrasound(
         patientId: widget.patient.id!,
         scanDate: _date,
-        gestationalDays: gestationalDaysAt(widget.patient, _date),
+        gestationalDays:
+            _gestationalDays ?? gestationalDaysAt(widget.patient, _date),
         bpd: _parseNumber(_bpd.text),
         hc: _parseNumber(_hc.text),
         ac: _parseNumber(_ac.text),
@@ -598,9 +631,21 @@ class _UltrasoundSheetState extends State<_UltrasoundSheet> {
           context,
           label: 'تاريخ الفحص · Scan date',
           value: _date,
-          onChanged: (date) => setState(() => _date = date ?? _date),
+          onChanged: (date) => setState(() {
+            if (date == null) return;
+            _date = date;
+            _gestationalDays = gestationalDaysAt(widget.patient, date);
+          }),
         ),
-        _gaChip(gestationalDaysAt(widget.patient, _date), _color),
+        FilledButton.icon(
+          onPressed: _import,
+          icon: const Icon(Icons.document_scanner_outlined),
+          label: const Text('استيراد من صورة أو جهاز'),
+        ),
+        _gaChip(
+          _gestationalDays ?? gestationalDaysAt(widget.patient, _date),
+          _color,
+        ),
         _pair(
           _numberField(_bpd, 'BPD', suffix: 'mm'),
           _numberField(_hc, 'HC', suffix: 'mm'),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/shared/clinical_form_fields.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
 
 import 'custom_field_options.dart';
@@ -1078,8 +1079,10 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   final TextEditingController _currentTreatmentController =
       TextEditingController();
   final TextEditingController _currentDoseController = TextEditingController();
-  final TextEditingController _systolicController = TextEditingController();
-  final TextEditingController _diastolicController = TextEditingController();
+  final TextEditingController _bloodPressureController =
+      TextEditingController();
+  final ComplaintDetailsController _complaintDetails =
+      ComplaintDetailsController();
   final TextEditingController _hrController = TextEditingController();
   final TextEditingController _rrController = TextEditingController();
   final TextEditingController _spo2Controller = TextEditingController();
@@ -1352,8 +1355,8 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _lastOperativeDetailsController.dispose();
     _currentTreatmentController.dispose();
     _currentDoseController.dispose();
-    _systolicController.dispose();
-    _diastolicController.dispose();
+    _bloodPressureController.dispose();
+    _complaintDetails.dispose();
     _hrController.dispose();
     _rrController.dispose();
     _spo2Controller.dispose();
@@ -1585,7 +1588,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         photoPath: photoPath,
         photoName: photoPath == null ? null : _selectedImageName,
         signs: _selectedSigns,
-        symptoms: _selectedSymptoms,
+        symptoms: _symptomsWithComplaintDetails,
         pastHistory: _selectedPastHistory,
         operationHistory: _selectedOperationHistory,
         vitalReadings: List.of(_vitalReadings),
@@ -2014,8 +2017,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
   }
 
   void _clearVitalInputs() {
-    _systolicController.clear();
-    _diastolicController.clear();
+    _bloodPressureController.clear();
     _hrController.clear();
     _rrController.clear();
     _spo2Controller.clear();
@@ -2023,23 +2025,22 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _selectedConsciousLevel = _consciousLevelOptions.first;
   }
 
-  String get _bloodPressure {
-    final systolic = _systolicController.text.trim();
-    final diastolic = _diastolicController.text.trim();
-    if (systolic.isEmpty) return diastolic;
-    if (diastolic.isEmpty) return systolic;
-    return '$systolic/$diastolic';
+  String get _bloodPressure =>
+      normalizeBloodPressure(_bloodPressureController.text);
+
+  List<String> get _symptomsWithComplaintDetails {
+    final details = _complaintDetails.appendTo('', isArabic: true);
+    return [
+      ..._selectedSymptoms,
+      if (details.isNotEmpty && !_selectedSymptoms.contains(details)) details,
+    ];
   }
 
   bool _validateBloodPressure() {
-    final systolic = _systolicController.text.trim();
-    final diastolic = _diastolicController.text.trim();
-    if (systolic.isEmpty == diastolic.isEmpty) return true;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('أدخل الضغط الانقباضي والانبساطي معًا أو اتركهما فارغين'),
-      ),
-    );
+    if (isValidBloodPressure(_bloodPressureController.text)) return true;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('اكتب الضغط بالشكل 120/80')));
     return false;
   }
 
@@ -2081,11 +2082,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     _selectSlot(reading.date, reading.shift);
     setState(() {
       _vitalReadings.remove(reading);
-      final pressureParts = reading.bp.split('/');
-      _systolicController.text = pressureParts.first.trim();
-      _diastolicController.text = pressureParts.length > 1
-          ? pressureParts[1].trim()
-          : '';
+      _bloodPressureController.text = reading.bp;
       _hrController.text = reading.hr;
       _rrController.text = reading.rr;
       _spo2Controller.text = reading.spo2;
@@ -3200,6 +3197,12 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                           ],
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      ComplaintDetailsFields(
+                        controller: _complaintDetails,
+                        isArabic: true,
+                        color: Color(0xFFD35D6E),
+                      ),
                     ],
                   ),
                 ),
@@ -3216,42 +3219,17 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
                   textDirection: TextDirection.ltr,
                   child: Column(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _PatientDetailsField(
-                              controller: _systolicController,
-                              label: 'الانقباضي',
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              fallbackDirection: TextDirection.ltr,
-                              suggestionService: _medicalSuggestionScope,
-                              suggestionField: 'systolic_pressure',
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Text(
-                              '/',
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                          ),
-                          Expanded(
-                            child: _PatientDetailsField(
-                              controller: _diastolicController,
-                              label: 'الانبساطي',
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              fallbackDirection: TextDirection.ltr,
-                              suggestionService: _medicalSuggestionScope,
-                              suggestionField: 'diastolic_pressure',
-                            ),
-                          ),
+                      _PatientDetailsField(
+                        controller: _bloodPressureController,
+                        label: 'ضغط الدم 120/80',
+                        keyboardType: TextInputType.text,
+                        inputFormatters: [
+                          BloodPressureInputFormatter(),
+                          LengthLimitingTextInputFormatter(7),
                         ],
+                        fallbackDirection: TextDirection.ltr,
+                        suggestionService: _medicalSuggestionScope,
+                        suggestionField: 'blood_pressure',
                       ),
                       const SizedBox(height: 8),
                       Row(

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
+import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
+
+part 'obgyn_accounts_view.dart';
 
 const _sky = Color(0xFF1E88E5);
 const _skyDark = Color(0xFF0F5FA8);

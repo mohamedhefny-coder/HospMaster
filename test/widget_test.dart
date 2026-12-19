@@ -648,11 +648,11 @@ void main() {
       find.widgetWithText(TextField, 'اسم المريض'),
       'مريض الجراحة العامة',
     );
-    await tester.ensureVisible(find.widgetWithText(TextField, 'الانقباضي'));
+    final pressure = find.widgetWithText(TextField, 'ضغط الدم 120/80');
+    await tester.ensureVisible(pressure);
     await tester.tap(find.text('صباحًا'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'الانقباضي'), '120');
-    await tester.enterText(find.widgetWithText(TextField, 'الانبساطي'), '80');
+    await tester.enterText(pressure, '120/80');
     tester.testTextInput.hide();
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.textContaining('تسجيل قراءة'));
@@ -1287,10 +1287,9 @@ void main() {
       find.widgetWithText(TextField, 'أمر الطبيب'),
       'NPO after midnight',
     );
-    await tester.ensureVisible(find.widgetWithText(TextField, 'الانقباضي'));
-    expect(find.text('/'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'الانقباضي'), '120');
-    await tester.enterText(find.widgetWithText(TextField, 'الانبساطي'), '80');
+    final pressure = find.widgetWithText(TextField, 'ضغط الدم 120/80');
+    await tester.ensureVisible(pressure);
+    await tester.enterText(pressure, '120/80');
     await tester.ensureVisible(find.textContaining('تسجيل قراءة'));
     await tester.tap(find.textContaining('تسجيل قراءة'));
     await tester.pumpAndSettle();

@@ -176,13 +176,12 @@ void main() {
         find.widgetWithText(TextFormField, 'اكتب الشكوى'),
         'Unlisted complaint',
       );
-      final systolicField = find.widgetWithText(TextFormField, 'الانقباضي');
-      await tester.ensureVisible(systolicField);
-      await tester.enterText(systolicField, '120');
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'الانبساطي'),
-        '80',
+      final bloodPressureField = find.widgetWithText(
+        TextFormField,
+        'الضغط 120/80',
       );
+      await tester.ensureVisible(bloodPressureField);
+      await tester.enterText(bloodPressureField, '120/80');
       final drugHistoryField = find.widgetWithText(
         TextFormField,
         'التاريخ الدوائي',

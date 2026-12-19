@@ -266,6 +266,41 @@ class HospService {
   int get hashCode => key.hashCode;
 }
 
+/// The kind of facility a subscriber manages. Requests are grouped by it so
+/// the admin can review each kind separately.
+enum ServiceCategory {
+  hospital(
+    Icons.local_hospital_rounded,
+    'إدارة مستشفيات',
+    'Hospital management',
+  ),
+  clinic(Icons.medical_services_rounded, 'إدارة عيادات', 'Clinic management'),
+  medicalCenter(
+    Icons.domain_rounded,
+    'إدارة مراكز طبية',
+    'Medical center management',
+  );
+
+  const ServiceCategory(this.icon, this.arabicName, this.englishName);
+
+  final IconData icon;
+  final String arabicName;
+  final String englishName;
+
+  String label(bool isArabic) => isArabic ? arabicName : englishName;
+
+  /// Hospitals: surgical departments and waiting lists. Clinics: specialty
+  /// clinics. Medical centers: clinics and waiting lists.
+  bool includes(HospService service) {
+    final isWaitingList = service == HospService.otherWaitingLists;
+    return switch (this) {
+      hospital => service.isSurgicalDepartment || isWaitingList,
+      clinic => !service.isSurgicalDepartment && !isWaitingList,
+      medicalCenter => !service.isSurgicalDepartment,
+    };
+  }
+}
+
 class SurgeryDepartmentService {
   const SurgeryDepartmentService({required this.id, required this.name});
 

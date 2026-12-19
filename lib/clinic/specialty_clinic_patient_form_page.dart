@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/clinic/complaint_analyzer.dart';
+import 'package:hospmaster/clinic/dermatology_models.dart';
+import 'package:hospmaster/shared/clinical_form_fields.dart';
+import 'package:hospmaster/surgery/custom_field_options.dart';
 
 enum SpecialtyClinicType {
   bariatricSurgery,
@@ -101,6 +104,7 @@ class SpecialtyClinicPatient {
     this.plan = '',
     this.followUpDate,
     this.photoComparisons = const [],
+    this.dermatology = const DermatologyExam(),
   });
 
   final String? id;
@@ -143,6 +147,16 @@ class SpecialtyClinicPatient {
   final String plan;
   final DateTime? followUpDate;
   final List<PlasticSurgeryPhotoComparison> photoComparisons;
+  final DermatologyExam dermatology;
+
+  SpecialtyClinicPatient copyWithDermatology(DermatologyExam dermatology) =>
+      SpecialtyClinicPatient.fromJson({
+        'id': id,
+        'patient_name': name,
+        'service': 'dermatology_clinic',
+        'created_at': createdAt?.toIso8601String(),
+        'details': {...toJson(), 'dermatology': dermatology.toJson()},
+      });
 
   double? get bmi => calculateBmi(weight: weight, height: height);
 
@@ -245,6 +259,7 @@ class SpecialtyClinicPatient {
             ),
           )
           .toList(),
+      dermatology: DermatologyExam.fromJson(details['dermatology']),
     );
   }
 
@@ -287,6 +302,7 @@ class SpecialtyClinicPatient {
     'photo_comparisons': [
       for (final comparison in photoComparisons) comparison.toJson(),
     ],
+    'dermatology': dermatology.toJson(),
   };
 }
 
@@ -309,6 +325,27 @@ class SpecialtyClinicPatientFormPage extends StatefulWidget {
 
 class _SpecialtyClinicPatientFormPageState
     extends State<SpecialtyClinicPatientFormPage> {
+  static const _dermatologyService = 'dermatology_clinic';
+  static const _dermatologyComplaintField = 'dermatology_complaints';
+  static const _dermatologyComplaints = <(String, String)>[
+    ('حب الشباب', 'Acne'),
+    ('حساسية جلدية', 'Skin allergy'),
+    ('حكة جلدية', 'Skin itching'),
+    ('طفح جلدي', 'Skin rash'),
+    ('إكزيما', 'Eczema'),
+    ('صدفية', 'Psoriasis'),
+    ('بقع أو تصبغات جلدية', 'Skin spots or pigmentation'),
+    ('تساقط الشعر', 'Hair loss'),
+    ('قشرة الشعر', 'Dandruff'),
+    ('إصابة أظافر', 'Nail condition'),
+    ('عدوى فطرية', 'Fungal infection'),
+    ('عدوى جلدية بكتيرية', 'Bacterial skin infection'),
+    ('ثآليل', 'Warts'),
+    ('ندبات أو آثار حبوب', 'Scars or acne marks'),
+    ('تعرق مفرط', 'Excessive sweating'),
+    ('ألم أو إحساس بالحرقان', 'Pain or burning sensation'),
+  ];
+
   static const _conditions = <SpecialtyClinicType, List<(String, String)>>{
     SpecialtyClinicType.bariatricSurgery: [
       ('سكري', 'Diabetes'),
@@ -390,12 +427,20 @@ class _SpecialtyClinicPatientFormPageState
   final _whatsapp = TextEditingController();
   final _address = TextEditingController();
   final _complaint = TextEditingController();
-  final _duration = TextEditingController();
   final _weight = TextEditingController();
   final _height = TextEditingController();
   final _waist = TextEditingController();
   final _hipCircumference = TextEditingController();
   final _bloodPressure = TextEditingController();
+  late final _systolic = TextEditingController(
+    text: _bloodPressure.text.split('/').first,
+  );
+  late final _diastolic = TextEditingController(
+    text: _bloodPressure.text.contains('/')
+        ? _bloodPressure.text.split('/')[1]
+        : '',
+  );
+  final _complaintDetails = ComplaintDetailsController();
   final _pulse = TextEditingController();
   final _temperature = TextEditingController();
   final _oxygenSaturation = TextEditingController();
@@ -420,7 +465,18 @@ class _SpecialtyClinicPatientFormPageState
   String? _smokingStatus;
   String? _ageError;
   bool _ageExpanded = false;
-
+  bool _sameWhatsappAsPhone = true;
+  final Set<String> _selectedDermatologyComplaints = {};
+  String _skinType = '';
+  String _severityScale = '';
+  final Set<String> _bodyAreas = {};
+  final Set<String> _lesionTypes = {};
+  final _lesionSize = TextEditingController();
+  final _lesionColor = TextEditingController();
+  final _lesionDistribution = TextEditingController();
+  final _severityScore = TextEditingController();
+  final _sunExposure = TextEditingController();
+  final _familyHistory = TextEditingController();
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
 
@@ -553,6 +609,16 @@ class _SpecialtyClinicPatientFormPageState
   List<(String, String)> get _conditionOptions => _conditions[widget.type]!;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.type == SpecialtyClinicType.dermatology) {
+      CustomFieldOptions.instance.load(_dermatologyService).then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
   void dispose() {
     for (final controller in [
       _name,
@@ -563,12 +629,13 @@ class _SpecialtyClinicPatientFormPageState
       _whatsapp,
       _address,
       _complaint,
-      _duration,
       _weight,
       _height,
       _waist,
       _hipCircumference,
       _bloodPressure,
+      _systolic,
+      _diastolic,
       _pulse,
       _temperature,
       _oxygenSaturation,
@@ -584,9 +651,16 @@ class _SpecialtyClinicPatientFormPageState
       _goal,
       _assessment,
       _plan,
+      _lesionSize,
+      _lesionColor,
+      _lesionDistribution,
+      _severityScore,
+      _sunExposure,
+      _familyHistory,
     ]) {
       controller.dispose();
     }
+    _complaintDetails.dispose();
     super.dispose();
   }
 
@@ -602,13 +676,13 @@ class _SpecialtyClinicPatientFormPageState
     address: _address.text.trim(),
     birthDate: _birthDate,
     sex: _sex ?? '',
-    complaint: _complaint.text.trim(),
-    duration: _duration.text.trim(),
+    complaint: _complaintDetails.appendTo(_complaint.text, isArabic: _ar),
+    duration: _complaintDetails.durationSummary(isArabic: _ar),
     weight: _weight.text.trim(),
     height: _height.text.trim(),
     waist: _waist.text.trim(),
     hipCircumference: _hipCircumference.text.trim(),
-    bloodPressure: _bloodPressure.text.trim(),
+    bloodPressure: _bloodPressureValue,
     pulse: _pulse.text.trim(),
     temperature: _temperature.text.trim(),
     oxygenSaturation: _oxygenSaturation.text.trim(),
@@ -634,10 +708,148 @@ class _SpecialtyClinicPatientFormPageState
     assessment: _assessment.text.trim(),
     plan: _plan.text.trim(),
     followUpDate: _followUpDate,
+    dermatology: widget.type == SpecialtyClinicType.dermatology
+        ? DermatologyExam(
+            skinType: _skinType,
+            bodyAreas: _bodyAreas.toList(),
+            lesionTypes: _lesionTypes.toList(),
+            lesionSize: _lesionSize.text.trim(),
+            lesionColor: _lesionColor.text.trim(),
+            lesionDistribution: _lesionDistribution.text.trim(),
+            severityScale: _severityScale,
+            severityScore: _severityScore.text.trim(),
+            sunExposure: _sunExposure.text.trim(),
+            familyHistory: _familyHistory.text.trim(),
+          )
+        : const DermatologyExam(),
   );
+
+  Widget _chipGroup(
+    String title,
+    List<(String, String)> options,
+    Set<String> selected,
+    String keyPrefix,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 7,
+        runSpacing: 4,
+        children: [
+          for (final option in options)
+            FilterChip(
+              key: Key('$keyPrefix-${option.$2}'),
+              label: Text(tr(option.$1, option.$2)),
+              selected: selected.contains(option.$1),
+              onSelected: (value) => setState(() {
+                value ? selected.add(option.$1) : selected.remove(option.$1);
+              }),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  List<Widget> _dermatologyExamFields() => [
+    DropdownButtonFormField<String>(
+      key: const Key('dermatology-skin-type'),
+      initialValue: _skinType.isEmpty ? null : _skinType,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: tr('نوع البشرة (فيتزباتريك)', 'Skin type (Fitzpatrick)'),
+        prefixIcon: Icon(Icons.palette_outlined, size: 19, color: _accent),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      items: [
+        for (final type in dermatologySkinTypes)
+          DropdownMenuItem(
+            value: type.$1,
+            child: Text(type.$2, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (value) => setState(() => _skinType = value ?? ''),
+    ),
+    _chipGroup(
+      tr('مناطق الإصابة (خريطة الجسم)', 'Affected areas (body map)'),
+      dermatologyBodyAreas,
+      _bodyAreas,
+      'derm-area',
+    ),
+    _chipGroup(
+      tr('نوع الآفة', 'Lesion type'),
+      dermatologyLesionTypes,
+      _lesionTypes,
+      'derm-lesion',
+    ),
+    _pair(
+      _field(
+        _lesionSize,
+        tr('حجم الآفة', 'Lesion size'),
+        Icons.straighten_rounded,
+        fieldKey: const Key('dermatology-lesion-size'),
+      ),
+      _field(
+        _lesionColor,
+        tr('لون الآفة', 'Lesion color'),
+        Icons.color_lens_outlined,
+      ),
+    ),
+    _field(
+      _lesionDistribution,
+      tr('التوزع (متماثل، موضعي، منتشر...)', 'Distribution'),
+      Icons.scatter_plot_outlined,
+    ),
+    _pair(
+      DropdownButtonFormField<String>(
+        key: const Key('dermatology-severity-scale'),
+        initialValue: _severityScale,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: tr('مقياس الشدة', 'Severity scale'),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        items: [
+          for (final scale in dermatologySeverityScales)
+            DropdownMenuItem(
+              value: scale.$1,
+              child: Text(scale.$2, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (value) => setState(() => _severityScale = value ?? ''),
+      ),
+      _field(
+        _severityScore,
+        tr('الدرجة', 'Score'),
+        Icons.speed_rounded,
+        decimal: true,
+        fieldKey: const Key('dermatology-severity-score'),
+      ),
+    ),
+    _field(
+      _sunExposure,
+      tr('التعرض للشمس / نمط الحياة', 'Sun exposure / lifestyle'),
+      Icons.wb_sunny_outlined,
+    ),
+    _field(
+      _familyHistory,
+      tr('تاريخ عائلي لأمراض جلدية', 'Family history of skin disease'),
+      Icons.family_restroom_outlined,
+      lines: 2,
+    ),
+  ];
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
+    if (!isValidBloodPressure(_bloodPressure.text)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('اكتب الضغط بالشكل 120/80', 'Enter BP as 120/80')),
+        ),
+      );
+      return;
+    }
     if (widget.type == SpecialtyClinicType.plasticSurgery &&
         _ageYears.text.trim().isEmpty &&
         _ageMonths.text.trim().isEmpty &&
@@ -657,6 +869,316 @@ class _SpecialtyClinicPatientFormPageState
     if (_ageDays.text.trim().isNotEmpty) '${_ageDays.text.trim()} Days',
   ].join(', ');
 
+  String get _bloodPressureValue => normalizeBloodPressure(_bloodPressure.text);
+
+  Widget _bloodPressurePair() => _field(
+    _bloodPressure,
+    tr('ضغط الدم (انقباضي/انبساطي)', 'Blood pressure (systolic/diastolic)'),
+    Icons.favorite_border_rounded,
+    keyboard: TextInputType.text,
+    inputFormatters: [
+      BloodPressureInputFormatter(),
+      LengthLimitingTextInputFormatter(7),
+    ],
+    fieldKey: Key('${widget.type.name}-blood-pressure'),
+    hintText: '120/80',
+  );
+
+  void _syncSplitBloodPressure() {
+    final s = _systolic.text.trim();
+    final d = _diastolic.text.trim();
+    _bloodPressure.text = s.isEmpty && d.isEmpty ? '' : '$s/$d';
+  }
+
+  /// One field holding two separate inputs: systolic and diastolic.
+  Widget _splitBloodPressureField() {
+    InputBorder border([Color? color, double width = 1]) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(
+        color: color ?? const Color(0xFFE1E7EE),
+        width: width,
+      ),
+    );
+    Widget part(TextEditingController c, String hint, Key key) => Expanded(
+      child: TextField(
+        key: key,
+        controller: c,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(3),
+        ],
+        onChanged: (_) => _syncSplitBloodPressure(),
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        decoration: InputDecoration(
+          hintText: hint,
+          isDense: true,
+          border: InputBorder.none,
+        ),
+      ),
+    );
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: tr('ضغط الدم (mmHg)', 'Blood pressure (mmHg)'),
+        prefixIcon: Icon(
+          Icons.favorite_border_rounded,
+          size: 19,
+          color: _accent,
+        ),
+        filled: true,
+        fillColor: const Color(0xFFF7F9FC),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        border: border(),
+        enabledBorder: border(),
+      ),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            part(
+              _systolic,
+              tr('الانقباضي', 'Systolic'),
+              const Key('dermatology-blood-pressure-systolic'),
+            ),
+            const Text(
+              '/',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w300),
+            ),
+            part(
+              _diastolic,
+              tr('الانبساطي', 'Diastolic'),
+              const Key('dermatology-blood-pressure-diastolic'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _weightHeightFields({bool plastic = false}) => _pair(
+    _field(
+      _weight,
+      tr('الوزن (كجم)', 'Weight (kg)'),
+      Icons.monitor_weight_outlined,
+      decimal: true,
+      fieldKey: plastic ? const Key('plastic-weight') : null,
+      onChanged: (_) => setState(() {}),
+    ),
+    _field(
+      _height,
+      tr('الطول (سم)', 'Height (cm)'),
+      Icons.height_rounded,
+      decimal: true,
+      fieldKey: plastic ? const Key('plastic-height') : null,
+      onChanged: (_) => setState(() {}),
+    ),
+  );
+
+  void _phoneChanged(String value) {
+    if (_sameWhatsappAsPhone) {
+      _whatsapp.text = value;
+    }
+  }
+
+  void _whatsappChanged(String value) {
+    if (_sameWhatsappAsPhone && value != _phone.text) {
+      setState(() => _sameWhatsappAsPhone = false);
+    }
+  }
+
+  void _setSameWhatsappAsPhone(bool value) {
+    setState(() {
+      _sameWhatsappAsPhone = value;
+      if (value) _whatsapp.text = _phone.text;
+    });
+  }
+
+  List<String> get _dermatologyComplaintOptions => [
+    for (final complaint in _dermatologyComplaints)
+      tr(complaint.$1, complaint.$2),
+    ...CustomFieldOptions.instance.of(
+      _dermatologyService,
+      _dermatologyComplaintField,
+    ),
+  ];
+
+  void _updateDermatologyComplaint() {
+    _complaint.text = _selectedDermatologyComplaints.join('، ');
+  }
+
+  Future<void> _addDermatologyComplaint(
+    void Function(void Function()) setDialogState,
+  ) async {
+    final controller = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('إضافة شكوى جديدة', 'Add a new complaint')),
+        content: TextField(
+          key: const Key('dermatology-new-complaint-field'),
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: tr('اسم الشكوى', 'Complaint name'),
+          ),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (text) => Navigator.of(dialogContext).pop(text),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: Text(tr('إضافة', 'Add')),
+          ),
+        ],
+      ),
+    );
+    final complaint = value?.trim() ?? '';
+    if (complaint.isEmpty || !mounted) return;
+    setDialogState(() {
+      _selectedDermatologyComplaints.add(complaint);
+      _updateDermatologyComplaint();
+    });
+    setState(() {});
+    await CustomFieldOptions.instance.add(
+      _dermatologyService,
+      _dermatologyComplaintField,
+      complaint,
+    );
+  }
+
+  Future<void> _selectDermatologyComplaints() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(tr('اختر الشكاوى الجلدية', 'Select skin concerns')),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final complaint
+                            in _dermatologyComplaintOptions.toSet())
+                          CheckboxListTile(
+                            key: Key('dermatology-complaint-$complaint'),
+                            value: _selectedDermatologyComplaints.contains(
+                              complaint,
+                            ),
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: Text(complaint),
+                            onChanged: (selected) {
+                              setDialogState(() {
+                                if (selected ?? false) {
+                                  _selectedDermatologyComplaints.add(complaint);
+                                } else {
+                                  _selectedDermatologyComplaints.remove(
+                                    complaint,
+                                  );
+                                }
+                                _updateDermatologyComplaint();
+                              });
+                              setState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('dermatology-add-complaint'),
+                  onPressed: () => _addDermatologyComplaint(setDialogState),
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(tr('إضافة شكوى جديدة', 'Add new complaint')),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(tr('تم', 'Done')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _complaintField() {
+    if (widget.type != SpecialtyClinicType.dermatology) {
+      return _field(
+        _complaint,
+        tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
+        Icons.notes_rounded,
+        lines: 2,
+      );
+    }
+    return InkWell(
+      key: const Key('dermatology-complaints-dropdown'),
+      onTap: _selectDermatologyComplaints,
+      borderRadius: BorderRadius.circular(14),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: tr('الشكاوى الجلدية', 'Skin concerns'),
+          prefixIcon: Icon(Icons.notes_rounded, size: 19, color: _accent),
+          suffixIcon: Icon(Icons.arrow_drop_down_rounded, color: _accent),
+          filled: true,
+          fillColor: const Color(0xFFF7F9FC),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 13,
+            vertical: 13,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE1E7EE)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE1E7EE)),
+          ),
+        ),
+        child: Text(
+          _complaint.text.isEmpty
+              ? tr('اختر شكوى أو أكثر', 'Select one or more concerns')
+              : _complaint.text,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: _complaint.text.isEmpty
+                ? const Color(0xFF718096)
+                : const Color(0xFF26384A),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sameWhatsappToggle() => CheckboxListTile(
+    key: const Key('specialty-same-whatsapp'),
+    value: _sameWhatsappAsPhone,
+    onChanged: (value) => _setSameWhatsappAsPhone(value ?? false),
+    activeColor: _accent,
+    contentPadding: EdgeInsets.zero,
+    visualDensity: VisualDensity.compact,
+    controlAffinity: ListTileControlAffinity.leading,
+    title: Text(
+      tr('رقم واتساب هو نفس رقم الهاتف', 'WhatsApp is the same as phone'),
+      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+    ),
+  );
+
   Widget _ageInput() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -671,7 +1193,7 @@ class _SpecialtyClinicPatientFormPageState
           }),
           child: InputDecorator(
             decoration: InputDecoration(
-              labelText: 'Age',
+              labelText: tr('العمر', 'Age'),
               prefixIcon: Icon(Icons.cake_outlined, color: _accent),
               suffixIcon: Icon(
                 _ageExpanded
@@ -695,7 +1217,9 @@ class _SpecialtyClinicPatientFormPageState
               ),
             ),
             child: Text(
-              _ageDescription.isEmpty ? 'Tap to enter age' : _ageDescription,
+              _ageDescription.isEmpty
+                  ? tr('اضغط لإدخال العمر', 'Tap to enter age')
+                  : _ageDescription,
               style: TextStyle(
                 color: _ageDescription.isEmpty
                     ? const Color(0xFF718096)
@@ -717,7 +1241,7 @@ class _SpecialtyClinicPatientFormPageState
                     Expanded(
                       child: _ageUnitField(
                         _ageYears,
-                        'Years',
+                        tr('سنوات', 'Years'),
                         const Key('plastic-age-years'),
                       ),
                     ),
@@ -725,7 +1249,7 @@ class _SpecialtyClinicPatientFormPageState
                     Expanded(
                       child: _ageUnitField(
                         _ageMonths,
-                        'Months',
+                        tr('شهور', 'Months'),
                         const Key('plastic-age-months'),
                       ),
                     ),
@@ -733,7 +1257,7 @@ class _SpecialtyClinicPatientFormPageState
                     Expanded(
                       child: _ageUnitField(
                         _ageDays,
-                        'Days',
+                        tr('أيام', 'Days'),
                         const Key('plastic-age-days'),
                       ),
                     ),
@@ -862,6 +1386,7 @@ class _SpecialtyClinicPatientFormPageState
                           Icons.phone_outlined,
                           keyboard: TextInputType.phone,
                           fieldKey: const Key('plastic-phone'),
+                          onChanged: _phoneChanged,
                         ),
                         _field(
                           _whatsapp,
@@ -869,8 +1394,10 @@ class _SpecialtyClinicPatientFormPageState
                           Icons.chat_outlined,
                           keyboard: TextInputType.phone,
                           fieldKey: const Key('plastic-whatsapp'),
+                          onChanged: _whatsappChanged,
                         ),
                       ),
+                      _sameWhatsappToggle(),
                       _field(
                         _address,
                         tr('العنوان', 'Address'),
@@ -886,11 +1413,32 @@ class _SpecialtyClinicPatientFormPageState
                         required: true,
                         fieldKey: const Key('specialty-patient-name'),
                       ),
+                      _ageInput(),
+                      _pair(
+                        _field(
+                          _phone,
+                          tr('رقم الهاتف', 'Phone number'),
+                          Icons.phone_outlined,
+                          keyboard: TextInputType.phone,
+                          fieldKey: const Key('specialty-phone'),
+                          onChanged: _phoneChanged,
+                        ),
+                        _field(
+                          _whatsapp,
+                          tr('رقم واتساب', 'WhatsApp number'),
+                          Icons.chat_outlined,
+                          keyboard: TextInputType.phone,
+                          fieldKey: const Key('specialty-whatsapp'),
+                          onChanged: _whatsappChanged,
+                        ),
+                      ),
+                      _sameWhatsappToggle(),
                       _field(
-                        _phone,
-                        tr('رقم الهاتف', 'Phone number'),
-                        Icons.phone_outlined,
-                        keyboard: TextInputType.phone,
+                        _address,
+                        tr('العنوان', 'Address'),
+                        Icons.location_on_outlined,
+                        lines: 2,
+                        fieldKey: const Key('specialty-address'),
                       ),
                       _dateTile(
                         label: tr(
@@ -931,18 +1479,11 @@ class _SpecialtyClinicPatientFormPageState
                     Icons.chat_bubble_outline_rounded,
                     tr('سبب الزيارة', 'Visit concern'),
                     [
-                      _pair(
-                        _field(
-                          _complaint,
-                          tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
-                          Icons.notes_rounded,
-                          lines: 2,
-                        ),
-                        _field(
-                          _duration,
-                          tr('المدة / بداية المشكلة', 'Duration / onset'),
-                          Icons.schedule_rounded,
-                        ),
+                      _complaintField(),
+                      ComplaintDetailsFields(
+                        controller: _complaintDetails,
+                        isArabic: _ar,
+                        color: _accent,
                       ),
                     ],
                   ),
@@ -962,28 +1503,31 @@ class _SpecialtyClinicPatientFormPageState
                     Icons.chat_bubble_outline_rounded,
                     tr('سبب الزيارة', 'Visit concern'),
                     [
-                      _pair(
-                        _field(
-                          _complaint,
-                          tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
-                          Icons.notes_rounded,
-                          lines: 2,
-                          fieldKey: const Key('plastic-complaint'),
-                          onChanged: (_) => setState(() {}),
-                        ),
-                        _field(
-                          _duration,
-                          tr('المدة / بداية المشكلة', 'Duration / onset'),
-                          Icons.schedule_rounded,
-                          fieldKey: const Key('plastic-complaint-duration'),
-                          onChanged: (_) => setState(() {}),
-                        ),
+                      _field(
+                        _complaint,
+                        tr('الشكوى أو الهدف الرئيسي', 'Main concern or goal'),
+                        Icons.notes_rounded,
+                        lines: 2,
+                        fieldKey: const Key('plastic-complaint'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      ComplaintDetailsFields(
+                        controller: _complaintDetails,
+                        isArabic: _ar,
+                        color: _accent,
                       ),
                       _complaintAnalysisCard(),
                     ],
                     key: const Key('plastic-concern-section'),
                   ),
                 _section(_icon, _historySectionTitle, _historyFields()),
+                if (widget.type == SpecialtyClinicType.dermatology)
+                  _section(
+                    Icons.biotech_outlined,
+                    tr('الفحص الجلدي', 'Dermatology exam'),
+                    _dermatologyExamFields(),
+                    key: const Key('dermatology-exam-section'),
+                  ),
                 if (widget.type == SpecialtyClinicType.plasticSurgery)
                   _section(
                     Icons.photo_library_outlined,
@@ -1143,54 +1687,18 @@ class _SpecialtyClinicPatientFormPageState
 
   List<Widget> _measurementFields() => switch (widget.type) {
     SpecialtyClinicType.bariatricSurgery => [
-      _pair(
-        _field(
-          _weight,
-          tr('الوزن (كجم)', 'Weight (kg)'),
-          Icons.monitor_weight_outlined,
-          decimal: true,
-        ),
-        _field(
-          _height,
-          tr('الطول (سم)', 'Height (cm)'),
-          Icons.height_rounded,
-          decimal: true,
-        ),
+      _weightHeightFields(),
+      _bmiCard(),
+      _field(
+        _waist,
+        tr('محيط الخصر (سم)', 'Waist (cm)'),
+        Icons.straighten_rounded,
+        decimal: true,
       ),
-      _pair(
-        _field(
-          _waist,
-          tr('محيط الخصر (سم)', 'Waist (cm)'),
-          Icons.straighten_rounded,
-          decimal: true,
-        ),
-        _field(
-          _bloodPressure,
-          tr('ضغط الدم', 'Blood pressure'),
-          Icons.favorite_border_rounded,
-          keyboard: TextInputType.text,
-        ),
-      ),
+      _bloodPressurePair(),
     ],
     SpecialtyClinicType.plasticSurgery => [
-      _pair(
-        _field(
-          _weight,
-          tr('الوزن (كجم)', 'Weight (kg)'),
-          Icons.monitor_weight_outlined,
-          decimal: true,
-          fieldKey: const Key('plastic-weight'),
-          onChanged: (_) => setState(() {}),
-        ),
-        _field(
-          _height,
-          tr('الطول (سم)', 'Height (cm)'),
-          Icons.height_rounded,
-          decimal: true,
-          fieldKey: const Key('plastic-height'),
-          onChanged: (_) => setState(() {}),
-        ),
-      ),
+      _weightHeightFields(plastic: true),
       _bmiCard(),
       _pair(
         _field(
@@ -1208,21 +1716,13 @@ class _SpecialtyClinicPatientFormPageState
           fieldKey: const Key('plastic-hip-circumference'),
         ),
       ),
-      _pair(
-        _field(
-          _bloodPressure,
-          tr('ضغط الدم (مم زئبق)', 'Blood pressure (mmHg)'),
-          Icons.favorite_border_rounded,
-          keyboard: TextInputType.text,
-          fieldKey: const Key('plastic-blood-pressure'),
-        ),
-        _field(
-          _pulse,
-          tr('النبض (نبضة/دقيقة)', 'Pulse (bpm)'),
-          Icons.monitor_heart_outlined,
-          decimal: true,
-          fieldKey: const Key('plastic-pulse'),
-        ),
+      _bloodPressurePair(),
+      _field(
+        _pulse,
+        tr('النبض (نبضة/دقيقة)', 'Pulse (bpm)'),
+        Icons.monitor_heart_outlined,
+        decimal: true,
+        fieldKey: const Key('plastic-pulse'),
       ),
       _pair(
         _field(
@@ -1244,19 +1744,12 @@ class _SpecialtyClinicPatientFormPageState
     SpecialtyClinicType.internalMedicine ||
     SpecialtyClinicType.cardiovascular ||
     SpecialtyClinicType.neurosurgery => [
-      _pair(
-        _field(
-          _bloodPressure,
-          tr('ضغط الدم (مم زئبق)', 'Blood pressure (mmHg)'),
-          Icons.favorite_border_rounded,
-          fieldKey: const Key('internal-blood-pressure'),
-        ),
-        _field(
-          _pulse,
-          tr('النبض (نبضة/دقيقة)', 'Pulse (bpm)'),
-          Icons.monitor_heart_outlined,
-          decimal: true,
-        ),
+      _bloodPressurePair(),
+      _field(
+        _pulse,
+        tr('النبض (نبضة/دقيقة)', 'Pulse (bpm)'),
+        Icons.monitor_heart_outlined,
+        decimal: true,
       ),
       _pair(
         _field(
@@ -1288,26 +1781,16 @@ class _SpecialtyClinicPatientFormPageState
       ),
     ],
     SpecialtyClinicType.nutrition || SpecialtyClinicType.dermatology => [
-      _pair(
-        _field(
-          _weight,
-          tr('الوزن (كجم)', 'Weight (kg)'),
-          Icons.monitor_weight_outlined,
-          decimal: true,
-        ),
-        _field(
-          _height,
-          tr('الطول (سم)', 'Height (cm)'),
-          Icons.height_rounded,
-          decimal: true,
-        ),
-      ),
+      _weightHeightFields(),
+      _bmiCard(),
       _field(
         _waist,
         tr('محيط الخصر (سم)', 'Waist (cm)'),
         Icons.straighten_rounded,
         decimal: true,
       ),
+      if (widget.type == SpecialtyClinicType.dermatology)
+        _splitBloodPressureField(),
     ],
   };
 
@@ -1630,9 +2113,12 @@ class _SpecialtyClinicPatientFormPageState
     TextInputType? keyboard,
     int lines = 1,
     bool decimal = false,
+    bool digitsOnly = false,
     bool required = false,
     Key? fieldKey,
     ValueChanged<String>? onChanged,
+    List<TextInputFormatter>? inputFormatters,
+    String? hintText,
   }) => TextFormField(
     key: fieldKey,
     controller: controller,
@@ -1642,11 +2128,16 @@ class _SpecialtyClinicPatientFormPageState
     minLines: lines,
     maxLines: lines,
     onChanged: onChanged,
-    inputFormatters: decimal
-        ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
-        : null,
+    inputFormatters:
+        inputFormatters ??
+        (decimal
+            ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
+            : digitsOnly
+            ? [FilteringTextInputFormatter.digitsOnly]
+            : null),
     decoration: InputDecoration(
       labelText: required ? '$label *' : label,
+      hintText: hintText,
       prefixIcon: Icon(icon, size: 19, color: _accent),
       filled: true,
       fillColor: const Color(0xFFF7F9FC),
@@ -1755,7 +2246,7 @@ class _SpecialtyClinicPatientFormPageState
     final complaint = _complaint.text.trim();
     final analysis = analyzeClinicComplaint(
       complaint: complaint,
-      duration: _duration.text,
+      duration: _complaintDetails.durationSummary(isArabic: _ar),
     );
     final signalLabels = [
       for (final signal in analysis.signals)

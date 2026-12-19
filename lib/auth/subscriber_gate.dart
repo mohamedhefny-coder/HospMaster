@@ -191,6 +191,7 @@ class ServiceRequestPage extends StatefulWidget {
 class _ServiceRequestPageState extends State<ServiceRequestPage> {
   late ServiceAccess? _access = widget.initialAccess;
   final Set<HospService> _selected = {};
+  ServiceCategory? _category;
   bool _busy = false;
   String? _error;
 
@@ -300,13 +301,40 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
                   const SizedBox(height: 16),
                   if (access == null)
                     const Center(child: CircularProgressIndicator())
-                  else
-                    for (final service in access.availableServices)
-                      _serviceTile(
-                        service,
-                        access.statuses[service],
-                        access.workspaceCodes[service],
+                  else if (_category == null) ...[
+                    for (final category in ServiceCategory.values)
+                      Card(
+                        child: ListTile(
+                          leading: Icon(category.icon),
+                          title: Text(category.label(widget.isArabic)),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => setState(() => _category = category),
+                        ),
                       ),
+                    for (final service in access.availableServices)
+                      if (access.statuses[service] != null)
+                        _serviceTile(
+                          service,
+                          access.statuses[service],
+                          access.workspaceCodes[service],
+                        ),
+                  ] else ...[
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => setState(() => _category = null),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                        label: Text(_category!.label(widget.isArabic)),
+                      ),
+                    ),
+                    for (final service in access.availableServices)
+                      if (_category!.includes(service))
+                        _serviceTile(
+                          service,
+                          access.statuses[service],
+                          access.workspaceCodes[service],
+                        ),
+                  ],
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(

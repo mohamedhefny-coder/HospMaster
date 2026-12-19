@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/clinic/obgyn_followup_forms.dart';
 import 'package:hospmaster/clinic/obgyn_records.dart';
+import 'package:hospmaster/clinic/obgyn_ultrasound_import.dart';
+import 'package:hospmaster/shared/clinical_form_fields.dart';
 import 'package:hospmaster/surgery/custom_field_options.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:image_picker/image_picker.dart';
@@ -383,9 +385,8 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   final _phone = TextEditingController();
   final _address = TextEditingController();
   final _complaint = TextEditingController();
-  final _systolic = TextEditingController();
-  final _diastolic = TextEditingController();
-  final _diastolicFocus = FocusNode();
+  final _bloodPressure = TextEditingController();
+  final _complaintDetails = ComplaintDetailsController();
   final _drugFocus = FocusNode();
   final _operativeFocus = FocusNode();
   final _weight = TextEditingController();
@@ -408,6 +409,8 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   String? _protein;
   DateTime? _nextVisit;
   bool _addScan = false;
+  DateTime _scanDate = DateTime.now();
+  int? _scanGestationalDays;
   List<XFile> _photos = [];
   List<XFile> _scanFiles = [];
   String _bloodGroup = '';
@@ -447,8 +450,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       _phone,
       _address,
       _complaint,
-      _systolic,
-      _diastolic,
+      _bloodPressure,
       _weight,
       _hemoglobin,
       _drugHistory,
@@ -467,7 +469,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     ]) {
       c.dispose();
     }
-    _diastolicFocus.dispose();
+    _complaintDetails.dispose();
     _drugFocus.dispose();
     _operativeFocus.dispose();
     super.dispose();
@@ -502,12 +504,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   );
 
   /// Blood pressure as "systolic/diastolic"; a lone value is kept as typed.
-  String get _bp {
-    final systolic = _systolic.text.trim();
-    final diastolic = _diastolic.text.trim();
-    if (diastolic.isEmpty) return systolic;
-    return '$systolic/$diastolic';
-  }
+  String get _bp => normalizeBloodPressure(_bloodPressure.text);
 
   double? _number(TextEditingController controller) =>
       double.tryParse(controller.text.trim().replaceAll(',', '.'));
@@ -515,15 +512,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   ObgynIntake _intake() {
     final today = DateTime.now();
     final lmp = _pregnant ? _lmp : null;
-    int? gestationalDays;
-    if (lmp != null) {
-      final days = DateTime.utc(
-        today.year,
-        today.month,
-        today.day,
-      ).difference(DateTime.utc(lmp.year, lmp.month, lmp.day)).inDays;
-      if (days >= 0 && days <= 300) gestationalDays = days;
-    }
+    final gestationalDays = _gestationalDaysAt(lmp, today);
     return ObgynIntake(
       photos: _photos,
       scanFiles: _scanFiles,
@@ -547,20 +536,79 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       scan: _addScan
           ? ObgynUltrasound(
               patientId: '',
-              scanDate: today,
-              gestationalDays: gestationalDays,
+              scanDate: _scanDate,
+              gestationalDays:
+                  _scanGestationalDays ?? _gestationalDaysAt(lmp, _scanDate),
               bpd: _number(_bpd),
               hc: _number(_hc),
               ac: _number(_ac),
               fl: _number(_fl),
               efw: _number(_efw),
               afi: _number(_afi),
+              fundalHeight: _number(_fundal),
               fetalHeartRate: int.tryParse(_fhr.text.trim()),
               placenta: _placenta.text.trim(),
               presentation: _presentation ?? '',
               findings: _findings.text.trim(),
             )
           : null,
+    );
+  }
+
+  int? _gestationalDaysAt(DateTime? lmp, DateTime date) {
+    if (lmp == null) return null;
+    final days = DateTime.utc(
+      date.year,
+      date.month,
+      date.day,
+    ).difference(DateTime.utc(lmp.year, lmp.month, lmp.day)).inDays;
+    return days >= 0 && days <= 300 ? days : null;
+  }
+
+  String _formatNumber(double value) =>
+      value == value.roundToDouble() ? value.toInt().toString() : '$value';
+
+  Future<void> _importUltrasound() async {
+    final result = await showObgynUltrasoundImportSheet(
+      context,
+      patientLookup: _phone.text.trim().isNotEmpty
+          ? _phone.text.trim()
+          : _name.text.trim(),
+    );
+    if (!mounted || result == null) return;
+    void setNumber(TextEditingController controller, double? value) {
+      if (value != null) controller.text = _formatNumber(value);
+    }
+
+    setState(() {
+      _addScan = true;
+      if (result.scanDate != null) _scanDate = result.scanDate!;
+      _scanGestationalDays = result.gestationalDays;
+      setNumber(_bpd, result.bpd);
+      setNumber(_hc, result.hc);
+      setNumber(_ac, result.ac);
+      setNumber(_fl, result.fl);
+      setNumber(_efw, result.efw);
+      setNumber(_afi, result.afi);
+      setNumber(_fundal, result.fundalHeight);
+      if (result.fetalHeartRate != null) {
+        _fhr.text = result.fetalHeartRate.toString();
+      }
+      if (result.placenta.isNotEmpty) _placenta.text = result.placenta;
+      if (result.findings.isNotEmpty) _findings.text = result.findings;
+      if (obgynPresentations.contains(result.presentation)) {
+        _presentation = result.presentation;
+      }
+      if (result.image != null) {
+        _scanFiles = [..._scanFiles, result.image!];
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'تم استخراج ${result.populatedFields} قيمة. راجعها قبل الحفظ.',
+        ),
+      ),
     );
   }
 
@@ -593,21 +641,28 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   }
 
   String get _complaintValue {
-    if (_manualComplaint) return _complaint.text.trim();
-    for (final complaint in _complaintsByVisit[_visit]) {
-      if (complaint.$1 == _selectedComplaint) {
-        return tr(complaint.$2, complaint.$3);
+    String base = '';
+    if (_manualComplaint) {
+      base = _complaint.text.trim();
+    } else {
+      for (final complaint in _complaintsByVisit[_visit]) {
+        if (complaint.$1 == _selectedComplaint) {
+          base = tr(complaint.$2, complaint.$3);
+          break;
+        }
+      }
+      if (base.isEmpty) {
+        if (_selectedComplaint case final selected?
+            when selected.startsWith('custom:')) {
+          final index = int.tryParse(selected.substring('custom:'.length));
+          final options = _customComplaints;
+          if (index != null && index >= 0 && index < options.length) {
+            base = options[index];
+          }
+        }
       }
     }
-    if (_selectedComplaint case final selected?
-        when selected.startsWith('custom:')) {
-      final index = int.tryParse(selected.substring('custom:'.length));
-      final options = _customComplaints;
-      if (index != null && index >= 0 && index < options.length) {
-        return options[index];
-      }
-    }
-    return '';
+    return _complaintDetails.appendTo(base, isArabic: _ar);
   }
 
   List<String> get _customComplaints => CustomFieldOptions.instance.of(
@@ -616,6 +671,14 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   );
 
   void _save() {
+    if (!isValidBloodPressure(_bloodPressure.text)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('اكتب الضغط بالشكل 120/80', 'Enter BP as 120/80')),
+        ),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(tr('أدخل اسم المريضة', 'Enter patient name'))),
@@ -1178,6 +1241,58 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                         onChanged: (v) => setState(() => _addScan = v),
                       ),
                       if (_addScan) ...[
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _importUltrasound,
+                              icon: const Icon(Icons.document_scanner_outlined),
+                              label: Text(
+                                tr(
+                                  'استيراد من صورة أو جهاز',
+                                  'Import from image or device',
+                                ),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: _scanDate,
+                                  firstDate: DateTime(2000),
+                                  lastDate: DateTime(2100),
+                                );
+                                if (picked != null && mounted) {
+                                  setState(() {
+                                    _scanDate = picked;
+                                    _scanGestationalDays = _gestationalDaysAt(
+                                      _lmp,
+                                      picked,
+                                    );
+                                  });
+                                }
+                              },
+                              icon: const Icon(Icons.calendar_month_outlined),
+                              label: Text(
+                                '${tr('تاريخ الفحص', 'Scan date')}: ${_date(_scanDate)}',
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_scanGestationalDays != null ||
+                            _gestationalDaysAt(_lmp, _scanDate) != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              '${tr('عمر الحمل المستخرج', 'Gestational age')}: '
+                              '${formatGestationalDays(_scanGestationalDays ?? _gestationalDaysAt(_lmp, _scanDate)!)}',
+                              style: const TextStyle(
+                                color: _rose,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
                         _numberPair(_bpd, 'BPD (mm)', _hc, 'HC (mm)'),
                         _numberPair(_ac, 'AC (mm)', _fl, 'FL (mm)'),
                         _numberPair(
@@ -1536,42 +1651,15 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       const SizedBox(height: 6),
       Directionality(
         textDirection: TextDirection.ltr,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _field(
-                _systolic,
-                tr('الانقباضي', 'Systolic'),
-                Icons.monitor_heart_outlined,
-                keyboard: TextInputType.number,
-                maxLength: 3,
-                onChanged: (value) {
-                  if (value.length >= 3) _diastolicFocus.requestFocus();
-                },
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: Text(
-                '/',
-                style: TextStyle(
-                  color: _rose,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w300,
-                ),
-              ),
-            ),
-            Expanded(
-              child: _field(
-                _diastolic,
-                tr('الانبساطي', 'Diastolic'),
-                Icons.monitor_heart_outlined,
-                keyboard: TextInputType.number,
-                maxLength: 3,
-                focusNode: _diastolicFocus,
-              ),
-            ),
+        child: _field(
+          _bloodPressure,
+          tr('الضغط 120/80', 'Blood pressure 120/80'),
+          Icons.monitor_heart_outlined,
+          keyboard: TextInputType.text,
+          maxLength: 7,
+          inputFormatters: [
+            BloodPressureInputFormatter(),
+            LengthLimitingTextInputFormatter(7),
           ],
         ),
       ),
@@ -1724,6 +1812,11 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
             lines: 2,
           ),
         ],
+        ComplaintDetailsFields(
+          controller: _complaintDetails,
+          isArabic: _ar,
+          color: _rose,
+        ),
       ],
     );
   }

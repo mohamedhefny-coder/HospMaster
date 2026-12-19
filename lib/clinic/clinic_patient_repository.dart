@@ -34,6 +34,12 @@ class ClinicPatientRepository {
 
   static const _table = 'clinic_patients';
   static const _plasticSurgeryImagesBucket = 'plastic_surgery_patient_images';
+  static const _dermatologyImagesBucket = 'dermatology_patient_images';
+
+  static String _bucketFor(String service) => switch (service) {
+    'dermatology_clinic' => _dermatologyImagesBucket,
+    _ => _plasticSurgeryImagesBucket,
+  };
 
   Future<List<Map<String, dynamic>>> fetchPatients(String service) async {
     final workspaceId = await ServiceAccessRepository(
@@ -131,42 +137,48 @@ class ClinicPatientRepository {
     required String fileName,
     required Uint8List bytes,
     required String contentType,
+    String service = 'plastic_surgery_clinic',
   }) async {
     final workspaceId = await ServiceAccessRepository(
       client,
-    ).currentWorkspaceId('plastic_surgery_clinic');
+    ).currentWorkspaceId(service);
     final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final path =
         'workspaces/$workspaceId/$patientId/$comparisonId/'
         '${stage}_${DateTime.now().microsecondsSinceEpoch}_$safeName';
     return OfflineSyncStore.instance.uploadFile(
       client: client,
-      service: 'plastic_surgery_clinic',
+      service: service,
       workspaceId: workspaceId,
-      bucket: _plasticSurgeryImagesBucket,
+      bucket: _bucketFor(service),
       path: path,
       bytes: bytes,
       contentType: contentType,
     );
   }
 
-  Future<Uint8List> loadPlasticSurgeryPhoto(String path) =>
-      OfflineSyncStore.instance.downloadFile(
-        client: client,
-        bucket: _plasticSurgeryImagesBucket,
-        path: path,
-      );
+  Future<Uint8List> loadPlasticSurgeryPhoto(
+    String path, {
+    String service = 'plastic_surgery_clinic',
+  }) => OfflineSyncStore.instance.downloadFile(
+    client: client,
+    bucket: _bucketFor(service),
+    path: path,
+  );
 
-  Future<void> removePlasticSurgeryPhotos(List<String> paths) async {
+  Future<void> removePlasticSurgeryPhotos(
+    List<String> paths, {
+    String service = 'plastic_surgery_clinic',
+  }) async {
     if (paths.isEmpty) return;
     final workspaceId = await ServiceAccessRepository(
       client,
-    ).currentWorkspaceId('plastic_surgery_clinic');
+    ).currentWorkspaceId(service);
     await OfflineSyncStore.instance.removeFiles(
       client: client,
-      service: 'plastic_surgery_clinic',
+      service: service,
       workspaceId: workspaceId,
-      bucket: _plasticSurgeryImagesBucket,
+      bucket: _bucketFor(service),
       paths: paths,
     );
   }

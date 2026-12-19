@@ -9,12 +9,14 @@ import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
 import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/clinic_patient_repository.dart';
+import 'package:hospmaster/clinic/dermatology_management_views.dart';
 import 'package:hospmaster/clinic/pediatric_patient_form_page.dart';
 import 'package:hospmaster/clinic/pediatric_accounts_view.dart';
 import 'package:hospmaster/clinic/pediatric_patient_profile_page.dart';
 import 'package:hospmaster/clinic/pediatric_vaccinations.dart';
 import 'package:hospmaster/clinic/plastic_surgery_photo_gallery.dart';
 import 'package:hospmaster/clinic/plastic_surgery_patient_profile_page.dart';
+import 'package:hospmaster/clinic/dermatology_patient_profile_page.dart';
 import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
 import 'package:hospmaster/shared/contact_us_page.dart';
@@ -68,13 +70,17 @@ enum ClinicKind {
   neurosurgery,
 }
 
-enum ObgynMainTab { visits, visitReason }
+enum ObgynMainTab { visits, visitReason, accounts, revenue }
 
 enum ObgynPatientTab { antenatal, gynecology, postnatal, fertility }
 
 enum PediatricMainTab { visits, allPatients, vaccinations, accounts, revenue }
 
 enum ObgynDateFilter { today, week, month, custom }
+
+enum DermatologyView { all, acne, chronic, allergy, hair }
+
+enum DermatologyMainTab { cases, followUps, statistics, revenue }
 
 const _obgynRose = Color(0xFFD6457F);
 const _pediatricSky = Color(0xFF1E88E5);
@@ -208,11 +214,14 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   PediatricMainTab _pediatricMainTab = PediatricMainTab.visits;
   bool _pediatricUpcomingOnly = false;
   bool _canViewPediatricAccounts = true;
+  bool _canViewObgynAccounts = true;
   String _pediatricPatientSearch = '';
   final TextEditingController _pediatricPatientSearchController =
       TextEditingController();
   final List<SpecialtyClinicPatient> _specialtyClinicPatients = [];
   String _specialtyPatientSearch = '';
+  DermatologyView _dermatologyView = DermatologyView.all;
+  DermatologyMainTab _dermatologyMainTab = DermatologyMainTab.cases;
   final TextEditingController _specialtyPatientSearchController =
       TextEditingController();
   final bool _isArabic = true;
@@ -1474,11 +1483,14 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       }
     }
     if (mounted) setState(() => _specialtyClinicPatients.insert(0, patient));
-    if (mounted &&
-        patient.type == SpecialtyClinicType.plasticSurgery &&
-        patient.id != null) {
+    if (mounted && patient.id != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openPlasticSurgeryProfile(patient);
+        if (!mounted) return;
+        if (patient.type == SpecialtyClinicType.dermatology) {
+          _openDermatologyProfile(patient);
+        } else if (patient.type == SpecialtyClinicType.plasticSurgery) {
+          _openPlasticSurgeryProfile(patient);
+        }
       });
     }
   }
@@ -1708,7 +1720,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   colors: const [Color(0xFFD6457F), Color(0xFF9B2C62)],
                   onTap: () async {
                     if (await _ensureDoctorName() && mounted) {
+                      final canViewAccounts = await ServiceAccessRepository()
+                          .canViewAccounts(HospService.obgynClinic.key);
+                      if (!mounted) return;
                       setState(() {
+                        _canViewObgynAccounts = canViewAccounts;
                         _openClinic = ClinicKind.obgyn;
                         _obgynMainTab = ObgynMainTab.visits;
                         _obgynPatientTab = ObgynPatientTab.antenatal;
@@ -1846,6 +1862,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             _openClinic = kind;
             _specialtyPatientSearch = '';
             _specialtyPatientSearchController.clear();
+            if (kind == ClinicKind.dermatology) {
+              _dermatologyView = DermatologyView.all;
+              _dermatologyMainTab = DermatologyMainTab.cases;
+            }
           });
         }
       },
@@ -1880,20 +1900,12 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             )
           : const Icon(Icons.person_add_alt_1_rounded),
     );
-    final backButton = IconButton(
-      tooltip: 'Back to clinics',
-      onPressed: () => setState(() => _openClinic = null),
-      color: teal,
-      icon: const Icon(Icons.arrow_back, size: 22),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (obgyn) ...[
           Row(
             children: [
-              backButton,
-              const SizedBox(width: 4),
               Expanded(
                 child: SizedBox(
                   height: 48,
@@ -2005,6 +2017,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       SpecialtyClinicType.dermatology => const Color(0xFF588C78),
       SpecialtyClinicType.neurosurgery => const Color(0xFF6574B8),
     };
+    if (type == SpecialtyClinicType.dermatology) {
+      return _dermatologyClinicManager(service, accent);
+    }
     final query = _specialtyPatientSearch.trim().toLowerCase();
     final patients = [
       for (final patient in _specialtyClinicPatients)
@@ -2180,6 +2195,439 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     );
   }
 
+  Widget _dermatologyClinicManager(HospService service, Color accent) {
+    final allPatients = _specialtyClinicPatients
+        .where((patient) => patient.type == SpecialtyClinicType.dermatology)
+        .toList();
+    final query = _specialtyPatientSearch.trim().toLowerCase();
+    final today = DateTime.now();
+    final todayKey = DateTime(today.year, today.month, today.day);
+    final weekEnd = todayKey.add(const Duration(days: 7));
+    bool matchesView(SpecialtyClinicPatient patient) {
+      final conditions = patient.conditions.join(' ').toLowerCase();
+      return switch (_dermatologyView) {
+        DermatologyView.all => true,
+        DermatologyView.acne =>
+          conditions.contains('acne') || conditions.contains('حب الشباب'),
+        DermatologyView.chronic =>
+          conditions.contains('eczema') ||
+              conditions.contains('psoriasis') ||
+              conditions.contains('إكزيما') ||
+              conditions.contains('صدفية'),
+        DermatologyView.allergy =>
+          conditions.contains('allergy') ||
+              conditions.contains('infection') ||
+              conditions.contains('حساسية') ||
+              conditions.contains('فطرية'),
+        DermatologyView.hair =>
+          conditions.contains('hair') ||
+              conditions.contains('شعر') ||
+              patient.complaint.toLowerCase().contains('hair'),
+      };
+    }
+
+    final patients = allPatients.where((patient) {
+      final searchable = [
+        patient.name,
+        patient.phone,
+        patient.complaint,
+        patient.conditions.join(' '),
+      ].join(' ').toLowerCase();
+      final followUp = patient.followUpDate;
+      final followUpDay = followUp == null
+          ? null
+          : DateTime(followUp.year, followUp.month, followUp.day);
+      final matchesTab = _dermatologyMainTab == DermatologyMainTab.followUps
+          ? followUpDay != null && !followUpDay.isBefore(todayKey)
+          : matchesView(patient);
+      return matchesTab && (query.isEmpty || searchable.contains(query));
+    }).toList();
+    final weekFollowUps = allPatients.where((patient) {
+      final date = patient.followUpDate;
+      if (date == null) return false;
+      final day = DateTime(date.year, date.month, date.day);
+      return !day.isBefore(todayKey) && !day.isAfter(weekEnd);
+    }).length;
+    final views = <(DermatologyView, String, String, IconData)>[
+      (DermatologyView.all, 'كل الحالات', 'All cases', Icons.grid_view_rounded),
+      (
+        DermatologyView.acne,
+        'حب الشباب',
+        'Acne',
+        Icons.face_retouching_natural,
+      ),
+      (DermatologyView.chronic, 'مزمنة', 'Chronic', Icons.healing_rounded),
+      (
+        DermatologyView.allergy,
+        'حساسية / عدوى',
+        'Allergy / infection',
+        Icons.coronavirus_outlined,
+      ),
+      (DermatologyView.hair, 'الشعر', 'Hair', Icons.face_3_outlined),
+    ];
+    const mainTabs = <(DermatologyMainTab, IconData, String, String)>[
+      (
+        DermatologyMainTab.cases,
+        Icons.groups_rounded,
+        'Patient files',
+        'ملفات المرضى',
+      ),
+      (
+        DermatologyMainTab.followUps,
+        Icons.event_available_rounded,
+        'Follow-ups',
+        'المتابعات',
+      ),
+      (
+        DermatologyMainTab.statistics,
+        Icons.bar_chart_rounded,
+        'Statistics',
+        'الإحصائيات',
+      ),
+      (
+        DermatologyMainTab.revenue,
+        Icons.payments_rounded,
+        'Revenue',
+        'الإيرادات',
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              tooltip: tr('العودة إلى العيادات', 'Back to clinics'),
+              onPressed: () => setState(() => _openClinic = null),
+              icon: const Icon(Icons.arrow_back_rounded),
+              color: teal,
+            ),
+            Expanded(
+              child: Text(
+                tr('إدارة عيادة الجلدية', 'Dermatology clinic'),
+                style: const TextStyle(
+                  color: Color(0xFF172B4D),
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: () => _showAddClinicPatient(ClinicKind.dermatology),
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
+              label: Text(tr('إضافة مريض', 'Add patient')),
+              style: FilledButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                accent,
+                Color.lerp(accent, const Color(0xFF163B32), 0.3)!,
+              ],
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+            ),
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.22),
+                blurRadius: 18,
+                offset: const Offset(0, 7),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Icon(service.icon, color: Colors.white, size: 27),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tr(
+                            'ملفات جلدية ومتابعات منظمة',
+                            'Skin cases and follow-up overview',
+                          ),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.84),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  _dermatologyMetric(
+                    tr('إجمالي الملفات', 'Patient files'),
+                    '${allPatients.length}',
+                    Icons.people_alt_outlined,
+                  ),
+                  const SizedBox(width: 8),
+                  _dermatologyMetric(
+                    tr('متابعات 7 أيام', 'Next 7 days'),
+                    '$weekFollowUps',
+                    Icons.event_note_rounded,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    for (final (tab, icon, label, arabicLabel) in mainTabs)
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () =>
+                              setState(() => _dermatologyMainTab = tab),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 3,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _dermatologyMainTab == tab
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  icon,
+                                  size: 19,
+                                  color: _dermatologyMainTab == tab
+                                      ? accent
+                                      : Colors.white,
+                                ),
+                                const SizedBox(height: 3),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _isArabic ? arabicLabel : label,
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      color: _dermatologyMainTab == tab
+                                          ? const Color(0xFF315D50)
+                                          : Colors.white,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_dermatologyMainTab == DermatologyMainTab.statistics)
+          DermatologyAccountsView(patients: allPatients, isArabic: _isArabic)
+        else if (_dermatologyMainTab == DermatologyMainTab.revenue)
+          DermatologyRevenueView(patients: allPatients, isArabic: _isArabic)
+        else ...[
+          TextField(
+            controller: _specialtyPatientSearchController,
+            onChanged: (value) =>
+                setState(() => _specialtyPatientSearch = value),
+            decoration: InputDecoration(
+              hintText: tr(
+                'ابحث بالاسم أو الهاتف أو الشكوى',
+                'Search name, phone, or skin concern',
+              ),
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _specialtyPatientSearch.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: tr('مسح البحث', 'Clear search'),
+                      onPressed: () {
+                        _specialtyPatientSearchController.clear();
+                        setState(() => _specialtyPatientSearch = '');
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(15),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(15),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_dermatologyMainTab == DermatologyMainTab.cases)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (view, ar, en, icon) in views)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 7),
+                      child: ChoiceChip(
+                        avatar: Icon(icon, size: 16),
+                        label: Text(_isArabic ? ar : en),
+                        selected: _dermatologyView == view,
+                        selectedColor: accent.withValues(alpha: 0.15),
+                        onSelected: (_) =>
+                            setState(() => _dermatologyView = view),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          if (_dermatologyMainTab == DermatologyMainTab.followUps)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                tr(
+                  'المتابعات القادمة حسب التاريخ المحدد في ملف المريض',
+                  'Upcoming follow-ups based on the date saved in each patient file',
+                ),
+                style: const TextStyle(color: Color(0xFF718096), fontSize: 12),
+              ),
+            ),
+          if (patients.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE5EAF0)),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                    query.isEmpty
+                        ? Icons.spa_outlined
+                        : Icons.search_off_rounded,
+                    size: 42,
+                    color: accent,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    query.isEmpty
+                        ? tr(
+                            'لا توجد حالات في هذا التصنيف',
+                            'No cases in this category',
+                          )
+                        : tr('لا توجد نتائج مطابقة', 'No matching results'),
+                    style: const TextStyle(
+                      color: Color(0xFF26384A),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    tr(
+                      'جرّب تصنيفًا آخر أو أضف ملفًا جديدًا.',
+                      'Choose another category or add a new patient file.',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF718096)),
+                  ),
+                ],
+              ),
+            )
+          else
+            for (final patient in patients)
+              _specialtyPatientCard(patient, accent),
+        ],
+      ],
+    );
+  }
+
+  Widget _dermatologyMetric(String label, String value, IconData icon) =>
+      Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: Colors.white, size: 19),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      value,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
   String _specialtyClinicSubtitle(SpecialtyClinicType type) => switch (type) {
     SpecialtyClinicType.bariatricSurgery => tr(
       'متابعة منظمة للوزن والتاريخ الصحي والتقييم الجراحي',
@@ -2244,6 +2692,19 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     );
   }
 
+  void _openDermatologyProfile(SpecialtyClinicPatient patient) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DermatologyPatientProfilePage(
+          patient: patient,
+          repository: _clinicPatientRepository,
+          isArabic: _isArabic,
+          onPatientChanged: _updateSpecialtyClinicPatient,
+        ),
+      ),
+    );
+  }
+
   void _openPlasticSurgeryPhotoGallery(SpecialtyClinicPatient patient) {
     showModalBottomSheet<void>(
       context: context,
@@ -2292,6 +2753,24 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
             'female' => tr('أنثى', 'Female'),
             _ => tr('غير محدد', 'Not recorded'),
           },
+        ),
+      if (patient.type == SpecialtyClinicType.dermatology &&
+          patient.dermatology.skinType.isNotEmpty)
+        (tr('نوع البشرة', 'Skin type'), patient.dermatology.skinType),
+      if (patient.type == SpecialtyClinicType.dermatology &&
+          patient.dermatology.bodyAreas.isNotEmpty)
+        (
+          tr('مناطق الإصابة', 'Affected areas'),
+          patient.dermatology.bodyAreas.join('، '),
+        ),
+      if (patient.type == SpecialtyClinicType.dermatology &&
+          patient.dermatology.procedures.isNotEmpty)
+        (
+          tr('الإجراءات', 'Procedures'),
+          [
+            for (final item in patient.dermatology.procedures)
+              '${item.name} (${item.completedSessions}/${item.totalSessions})',
+          ].join('، '),
         ),
       if (patient.complaint.isNotEmpty)
         (tr('الشكوى / الهدف', 'Concern / goal'), patient.complaint),
@@ -2409,6 +2888,162 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         ...patient.conditions.take(2),
       ].join(' · '),
     };
+    if (patient.type == SpecialtyClinicType.dermatology) {
+      final sessionsDone = patient.dermatology.procedures.fold<int>(
+        0,
+        (sum, e) => sum + e.completedSessions,
+      );
+      final sessionsTotal = patient.dermatology.procedures.fold<int>(
+        0,
+        (sum, e) => sum + e.totalSessions,
+      );
+      Widget chip(IconData icon, String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: Colors.white),
+            const SizedBox(width: 4),
+            Text(
+              text,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      );
+      return Container(
+        key: ValueKey('dermatology-card-${patient.id}'),
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF1F7A63), Color(0xFF2E9F83), Color(0xFF7ED6BC)],
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+          ),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF2E9F83).withValues(alpha: 0.25),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('dermatology-profile-open-${patient.id}'),
+            onTap: patient.id == null
+                ? null
+                : () => _openDermatologyProfile(patient),
+            child: Stack(
+              children: [
+                PositionedDirectional(
+                  top: -18,
+                  end: -14,
+                  child: Icon(
+                    Icons.spa_rounded,
+                    size: 100,
+                    color: Colors.white.withValues(alpha: 0.10),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.5),
+                            width: 3,
+                          ),
+                        ),
+                        child: Icon(serviceIcon, color: accent, size: 28),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              patient.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              summary.isEmpty
+                                  ? tr(
+                                      'اضغط لعرض ملف المريض',
+                                      'Tap to open patient file',
+                                    )
+                                  : summary,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFE6FAF3),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                if (patient.formattedAge.isNotEmpty)
+                                  chip(
+                                    Icons.cake_outlined,
+                                    patient.formattedAge,
+                                  ),
+                                if (sessionsTotal > 0)
+                                  chip(
+                                    Icons.healing_outlined,
+                                    '$sessionsDone/$sessionsTotal ${tr('جلسة', 'sessions')}',
+                                  ),
+                                if (patient.followUpDate != null)
+                                  chip(
+                                    Icons.event_available_outlined,
+                                    _formatClinicDate(patient.followUpDate!),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        _isArabic
+                            ? Icons.chevron_left_rounded
+                            : Icons.chevron_right_rounded,
+                        color: Colors.white,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     if (patient.type == SpecialtyClinicType.plasticSurgery) {
       return Card(
         margin: const EdgeInsets.only(bottom: 10),
@@ -2476,6 +3111,22 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 ),
               ),
             ),
+            if (patient.type == SpecialtyClinicType.dermatology)
+              IconButton(
+                key: ValueKey('dermatology-profile-open-${patient.id}'),
+                tooltip: tr(
+                  'ملف المريض والإجراءات',
+                  'Patient file & procedures',
+                ),
+                onPressed: patient.id == null
+                    ? null
+                    : () => _openDermatologyProfile(patient),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.folder_shared_outlined,
+                  color: Color(0xFF2E9F83),
+                ),
+              ),
             if (patient.type == SpecialtyClinicType.plasticSurgery)
               IconButton(
                 key: ValueKey('plastic-gallery-open-${patient.id}'),
@@ -2522,48 +3173,6 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
 
   String _formatClinicDate(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
-
-  Widget _obgynHeaderStat(String label, String value, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: Colors.white, size: 18),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.82),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _pediatricPatientsManager() {
     const tabs = <(PediatricMainTab, IconData, String, String)>[
@@ -2925,9 +3534,26 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   }
 
   Widget _obgynPatientsManager() {
-    const mainTabs = <(ObgynMainTab, String, String)>[
-      (ObgynMainTab.visits, "Today's visits", 'زيارات اليوم'),
-      (ObgynMainTab.visitReason, 'Visit reason', 'سبب الزيارة'),
+    const mainTabs = <(ObgynMainTab, IconData, String, String)>[
+      (
+        ObgynMainTab.visits,
+        Icons.today_rounded,
+        "Today's visits",
+        'زيارات اليوم',
+      ),
+      (
+        ObgynMainTab.visitReason,
+        Icons.category_rounded,
+        'Visit reason',
+        'سبب الزيارة',
+      ),
+      (
+        ObgynMainTab.accounts,
+        Icons.bar_chart_rounded,
+        'Statistics',
+        'الإحصائيات',
+      ),
+      (ObgynMainTab.revenue, Icons.payments_rounded, 'Revenue', 'الإيرادات'),
     ];
     const reasonTabs = <(ObgynPatientTab, String)>[
       (ObgynPatientTab.antenatal, 'Antenatal'),
@@ -2942,25 +3568,6 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     ];
     final patients = _obgynPatientsForCurrentTab();
     final customDateRange = _obgynCustomDateRange;
-    final today = DateTime.now();
-    final todayKey = DateTime(today.year, today.month, today.day);
-    final todayVisits = _clinicPatients
-        .where(
-          (patient) =>
-              DateTime(
-                patient.createdAt.year,
-                patient.createdAt.month,
-                patient.createdAt.day,
-              ) ==
-              todayKey,
-        )
-        .length;
-    final pregnantCount = _clinicPatients
-        .where((patient) => patient.pregnant)
-        .length;
-    final antenatalCount = _clinicPatients
-        .where((patient) => patient.visitType == 'Antenatal')
-        .length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3048,239 +3655,232 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final columns = constraints.maxWidth >= 600 ? 3 : 2;
-                      final gap = 8.0;
-                      final width =
-                          (constraints.maxWidth - gap * (columns - 1)) /
-                          columns;
-                      final stats = [
-                        ('زيارات اليوم', '$todayVisits', Icons.today_rounded),
-                        (
-                          'متابعة حمل',
-                          '$antenatalCount',
-                          Icons.pregnant_woman_rounded,
-                        ),
-                        (
-                          'حالات حامل',
-                          '$pregnantCount',
-                          Icons.favorite_outline_rounded,
-                        ),
-                      ];
-                      if (columns == 2) {
-                        stats.removeLast();
-                      }
-                      return Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: [
-                          for (final (label, value, icon) in stats)
-                            SizedBox(
-                              width: width,
-                              child: _obgynHeaderStat(label, value, icon),
-                            ),
-                          if (columns == 2)
-                            SizedBox(
-                              width: width,
-                              child: _obgynHeaderStat(
-                                'حالات حامل',
-                                '$pregnantCount',
-                                Icons.favorite_outline_rounded,
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        for (final (tab, icon, label, arabicLabel)
+                            in mainTabs.where(
+                              (t) =>
+                                  _canViewObgynAccounts ||
+                                  (t.$1 != ObgynMainTab.accounts &&
+                                      t.$1 != ObgynMainTab.revenue),
+                            ))
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => setState(() => _obgynMainTab = tab),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _obgynMainTab == tab
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: _obgynMainTab == tab
+                                      ? [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.18,
+                                            ),
+                                            blurRadius: 8,
+                                            offset: const Offset(0, 3),
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      icon,
+                                      size: 20,
+                                      color: _obgynMainTab == tab
+                                          ? _obgynRose
+                                          : Colors.white,
+                                    ),
+                                    const SizedBox(height: 3),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        _isArabic ? arabicLabel : label,
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          color: _obgynMainTab == tab
+                                              ? const Color(0xFF9B2C62)
+                                              : Colors.white.withValues(
+                                                  alpha: 0.9,
+                                                ),
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                        ],
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        Row(
-          children: [
-            for (final (tab, label, arabicLabel) in mainTabs)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => setState(() => _obgynMainTab = tab),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _obgynMainTab == tab
-                              ? _obgynRose.withValues(alpha: 0.14)
-                              : const Color(0xFFF4F6F9),
-                          border: Border.all(
-                            color: _obgynMainTab == tab
-                                ? _obgynRose.withValues(alpha: 0.5)
-                                : const Color(0xFFE2E8F0),
                           ),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              label,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: _obgynMainTab == tab
-                                    ? const Color(0xFF9B2C62)
-                                    : const Color(0xFF52657A),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              arabicLabel,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: _obgynMainTab == tab
-                                    ? const Color(0xFF9B2C62)
-                                    : const Color(0xFF52657A),
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
                   ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        if (_obgynMainTab == ObgynMainTab.visits)
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final (filter, label) in dateFilters)
-                ChoiceChip(
-                  label: Text(label),
-                  selected: _obgynDateFilter == filter,
-                  onSelected: (selected) {
-                    if (selected) {
-                      _selectObgynDateFilter(filter);
-                    } else {
-                      setState(() => _obgynDateFilter = ObgynDateFilter.today);
-                    }
-                  },
-                  selectedColor: const Color(0xFFEAF5FC),
-                  labelStyle: TextStyle(
-                    color: _obgynDateFilter == filter
-                        ? const Color(0xFF2463C5)
-                        : const Color(0xFF52657A),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-            ],
-          )
-        else
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final (tab, label) in reasonTabs)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 8),
-                    child: ChoiceChip(
-                      label: Text(label),
-                      selected: _obgynPatientTab == tab,
-                      onSelected: (selected) {
-                        if (selected) setState(() => _obgynPatientTab = tab);
-                      },
-                      selectedColor: _obgynRose.withValues(alpha: 0.18),
-                      labelStyle: TextStyle(
-                        color: _obgynPatientTab == tab
-                            ? const Color(0xFF9B2C62)
-                            : const Color(0xFF52657A),
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        if (_obgynMainTab == ObgynMainTab.visits &&
-            _obgynDateFilter == ObgynDateFilter.custom &&
-            customDateRange != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            '${_formatObgynDate(customDateRange.start)} – ${_formatObgynDate(customDateRange.end)}',
-            style: const TextStyle(
-              color: Color(0xFF52657A),
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-        if (_isLoadingObgynPatients)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 28),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_obgynPatientsError case final error?)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Column(
-              children: [
-                Text(
-                  error,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFFB42318)),
-                ),
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: _loadObgynPatients,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry'),
-                ),
-              ],
-            ),
-          )
-        else if (patients.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 28),
-            child: Text(
-              _obgynMainTab == ObgynMainTab.visits
-                  ? 'لا توجد زيارات في هذه الفترة.'
-                  : 'لا توجد مريضة في هذا التصنيف بعد.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF718096)),
-            ),
-          )
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 760 ? 2 : 1;
-              final gap = 12.0;
-              final width =
-                  (constraints.maxWidth - gap * (columns - 1)) / columns;
-              return Wrap(
-                spacing: gap,
-                runSpacing: 0,
-                children: [
-                  for (final patient in patients)
-                    SizedBox(width: width, child: _obgynPatientTile(patient)),
                 ],
-              );
-            },
+              ),
+            ],
+          ),
+        ),
+        if (_obgynMainTab == ObgynMainTab.accounts)
+          ObgynAccountsView(patients: _clinicPatients, isArabic: _isArabic)
+        else if (_obgynMainTab == ObgynMainTab.revenue)
+          ObgynRevenueView(patients: _clinicPatients, isArabic: _isArabic)
+        else
+          ..._obgynListSection(
+            patients,
+            customDateRange,
+            dateFilters,
+            reasonTabs,
           ),
       ],
     );
+  }
+
+  List<Widget> _obgynListSection(
+    List<ClinicPatient> patients,
+    DateTimeRange? customDateRange,
+    List<(ObgynDateFilter, String)> dateFilters,
+    List<(ObgynPatientTab, String)> reasonTabs,
+  ) {
+    return [
+      const SizedBox(height: 10),
+      if (_obgynMainTab == ObgynMainTab.visits)
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (filter, label) in dateFilters)
+              ChoiceChip(
+                label: Text(label),
+                selected: _obgynDateFilter == filter,
+                onSelected: (selected) {
+                  if (selected) {
+                    _selectObgynDateFilter(filter);
+                  } else {
+                    setState(() => _obgynDateFilter = ObgynDateFilter.today);
+                  }
+                },
+                selectedColor: const Color(0xFFEAF5FC),
+                labelStyle: TextStyle(
+                  color: _obgynDateFilter == filter
+                      ? const Color(0xFF2463C5)
+                      : const Color(0xFF52657A),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+          ],
+        )
+      else
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (tab, label) in reasonTabs)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: _obgynPatientTab == tab,
+                    onSelected: (selected) {
+                      if (selected) setState(() => _obgynPatientTab = tab);
+                    },
+                    selectedColor: _obgynRose.withValues(alpha: 0.18),
+                    labelStyle: TextStyle(
+                      color: _obgynPatientTab == tab
+                          ? const Color(0xFF9B2C62)
+                          : const Color(0xFF52657A),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      if (_obgynMainTab == ObgynMainTab.visits &&
+          _obgynDateFilter == ObgynDateFilter.custom &&
+          customDateRange != null) ...[
+        const SizedBox(height: 8),
+        Text(
+          '${_formatObgynDate(customDateRange.start)} – ${_formatObgynDate(customDateRange.end)}',
+          style: const TextStyle(
+            color: Color(0xFF52657A),
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+      const SizedBox(height: 14),
+      if (_isLoadingObgynPatients)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 28),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (_obgynPatientsError case final error?)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Column(
+            children: [
+              Text(
+                error,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFB42318)),
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _loadObgynPatients,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        )
+      else if (patients.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 28),
+          child: Text(
+            _obgynMainTab == ObgynMainTab.visits
+                ? 'لا توجد زيارات في هذه الفترة.'
+                : 'لا توجد مريضة في هذا التصنيف بعد.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Color(0xFF718096)),
+          ),
+        )
+      else
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = constraints.maxWidth >= 760 ? 2 : 1;
+            final gap = 12.0;
+            final width =
+                (constraints.maxWidth - gap * (columns - 1)) / columns;
+            return Wrap(
+              spacing: gap,
+              runSpacing: 0,
+              children: [
+                for (final patient in patients)
+                  SizedBox(width: width, child: _obgynPatientTile(patient)),
+              ],
+            );
+          },
+        ),
+    ];
   }
 
   List<ClinicPatient> _obgynPatientsForCurrentTab() {

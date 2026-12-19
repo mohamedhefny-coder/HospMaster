@@ -6,6 +6,41 @@ import 'package:hospmaster/clinic/pediatric_formula_catalog.dart';
 import 'package:hospmaster/clinic/pediatric_vaccinations.dart';
 
 void main() {
+  testWidgets('pediatric WhatsApp number follows phone by default', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: PediatricPatientFormPage()),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('pediatric-phone')),
+      '01012345678',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const Key('pediatric-whatsapp')))
+          .controller
+          ?.text,
+      '01012345678',
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('pediatric-whatsapp')),
+      '01111111111',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<CheckboxListTile>(
+            find.byKey(const Key('pediatric-same-whatsapp')),
+          )
+          .value,
+      isFalse,
+    );
+  });
+
   test(
     'formula suggestions use age and clinical concern without prescribing',
     () {
