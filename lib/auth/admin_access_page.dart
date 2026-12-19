@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:hospmaster/auth/admin_analytics_tab.dart';
 import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/auth/subscriber_gate.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -25,6 +26,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
   ServiceCategory? _category;
   AccessStatus _statusFilter = AccessStatus.pending;
   bool _busy = false;
+  int _section = 0;
 
   String tr(String ar, String en) => widget.isArabic ? ar : en;
 
@@ -47,7 +49,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       final services = await _repository.listServices();
       var registered = _registered;
       try {
-        registered = await _repository.listUsers();
+        registered = await _repository.listUsersDetailed();
       } catch (_) {
         // The directory is optional until 20261127_admin_user_directory.sql runs.
       }
@@ -166,7 +168,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
             entry.service != null &&
             (_category == null || _category!.includes(entry.service!)) &&
             _matches(
-              '${entry.email} ${entry.service!.label(widget.isArabic)} '
+              '${entry.email} ${entry.requesterName ?? ''} ${entry.service!.label(widget.isArabic)} '
               '${entry.workspaceName ?? ''} ${entry.workspaceCode ?? ''}',
             ))
           entry,
@@ -199,157 +201,260 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     ];
     return Directionality(
       textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
-      child: DefaultTabController(
-        length: 3,
-        child: Scaffold(
-          backgroundColor: const Color(0xFFF3F6F8),
-          appBar: AppBar(
-            title: Column(
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF4F7FA),
+        body: _error != null
+            ? _ErrorPane(
+                error: _error!,
+                isArabic: widget.isArabic,
+                onRetry: _load,
+              )
+            : entries == null
+            ? const Center(child: CircularProgressIndicator())
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  final desktop = constraints.maxWidth >= 1100;
+                  final content = SafeArea(
+                    child: Column(
+                      children: [
+                        _buildTopBar(desktop: desktop),
+                        if (!desktop)
+                          _AdminMobileNav(
+                            selected: _section,
+                            isArabic: widget.isArabic,
+                            pendingCount: allPending.length,
+                            onSelected: _selectSection,
+                          ),
+                        if (_section != 0 && !desktop) _buildSearchBar(),
+                        if (_section == 0)
+                          _overviewHeader(
+                            pendingCount: allPending.length,
+                            userCount: _registered.isEmpty
+                                ? allUserCount
+                                : _registered.length,
+                            accessCount: allApproved.length,
+                            serviceCount: _services.length,
+                            onSectionSelected: _selectSection,
+                          ),
+                        Expanded(
+                          child: KeyedSubtree(
+                            key: ValueKey(_section),
+                            child: switch (_section) {
+                              0 => AdminAnalyticsTab(
+                                entries: entries,
+                                registered: _registered,
+                                isArabic: widget.isArabic,
+                              ),
+                              1 => _requestsTab(pending),
+                              2 => _usersTab(byEmail),
+                              _ => _subscribersTab(approved),
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (!desktop) return content;
+                  return Row(
+                    textDirection: widget.isArabic
+                        ? TextDirection.rtl
+                        : TextDirection.ltr,
+                    children: [
+                      _AdminSidebar(
+                        selected: _section,
+                        isArabic: widget.isArabic,
+                        pendingCount: allPending.length,
+                        userCount: _registered.isEmpty
+                            ? allUserCount
+                            : _registered.length,
+                        accessCount: allApproved.length,
+                        onSelected: _selectSection,
+                        onAddUser: _addUser,
+                        onRefresh: _busy ? null : _load,
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: content),
+                    ],
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
+  void _selectSection(int section) {
+    if (_section == section) return;
+    setState(() {
+      _section = section;
+      if (section == 1) {
+        _statusFilter = AccessStatus.pending;
+        _category = null;
+      }
+    });
+  }
+
+  Widget _buildTopBar({required bool desktop}) {
+    final titles = [
+      tr('لوحة المؤشرات', 'Dashboard'),
+      tr('إدارة الطلبات', 'Requests management'),
+      tr('إدارة المستخدمين', 'Users management'),
+      tr('إدارة الصلاحيات', 'Access management'),
+    ];
+    final descriptions = [
+      tr('نظرة فورية على أداء المنصة', 'A live overview of the platform'),
+      tr(
+        'راجع كل الطلبات واتخذ قرارك من مكان واحد',
+        'Review every request in one place',
+      ),
+      tr(
+        'كل حسابات المنشأة والتحكم في حالتها',
+        'All accounts and their controls',
+      ),
+      tr(
+        'نظّم الاشتراكات والمساحات المفعّلة',
+        'Organize active subscriptions and workspaces',
+      ),
+    ];
+    return Container(
+      padding: EdgeInsetsDirectional.fromSTEB(
+        desktop ? 28 : 16,
+        desktop ? 18 : 12,
+        desktop ? 28 : 16,
+        12,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(tr('مركز الإدارة', 'Admin center')),
                 Text(
-                  tr('إدارة الحسابات والصلاحيات', 'Accounts & access'),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  titles[_section],
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    color: const Color(0xFF172B4D),
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  descriptions[_section],
+                  style: const TextStyle(
+                    color: Color(0xFF6B7B8C),
+                    fontSize: 13,
                   ),
                 ),
               ],
             ),
-            actions: [
-              IconButton(
-                tooltip: tr('تحديث', 'Refresh'),
-                onPressed: _busy ? null : _load,
-                icon: const Icon(Icons.refresh),
-              ),
-              IconButton(
-                tooltip: tr('تسجيل الخروج', 'Sign out'),
-                onPressed: () => Supabase.instance.client.auth.signOut(),
-                icon: const Icon(Icons.logout),
-              ),
-            ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _busy ? null : _addUser,
-            icon: const Icon(Icons.person_add_alt_1_rounded),
-            label: Text(tr('إضافة مستخدم', 'Add user')),
+          if (desktop && _section != 0)
+            SizedBox(width: 320, child: _searchField()),
+          if (!desktop || _section == 0)
+            IconButton.filledTonal(
+              tooltip: tr('إضافة مستخدم', 'Add user'),
+              onPressed: _busy ? null : _addUser,
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+            ),
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: tr('تحديث', 'Refresh'),
+            onPressed: _busy ? null : _load,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
           ),
-          body: _error != null
-              ? Center(
-                  child: _EmptyAdminState(
-                    icon: Icons.cloud_off_outlined,
-                    title: tr(
-                      'تعذر تحميل بيانات الإدارة',
-                      'Could not load admin data',
-                    ),
-                    message: _error!,
-                    actionLabel: tr('إعادة المحاولة', 'Try again'),
-                    onAction: _load,
-                  ),
-                )
-              : entries == null
-              ? const Center(child: CircularProgressIndicator())
-              : Column(
+          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: tr('حساب المدير', 'Admin account'),
+            onSelected: (value) {
+              if (value == 'signout') Supabase.instance.client.auth.signOut();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'signout',
+                child: Row(
                   children: [
-                    _overviewHeader(
-                      pendingCount: allPending.length,
-                      userCount: allUserCount,
-                      accessCount: allApproved.length,
-                      serviceCount: _services.length,
-                    ),
-                    Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        16,
-                        12,
-                        16,
-                        8,
-                      ),
-                      child: TextField(
-                        controller: _searchController,
-                        onChanged: (value) => setState(() => _query = value),
-                        decoration: InputDecoration(
-                          hintText: tr(
-                            'ابحث بالبريد أو العيادة أو الكود',
-                            'Search email, clinic, or code',
-                          ),
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          suffixIcon: _query.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: tr('مسح البحث', 'Clear search'),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _query = '');
-                                  },
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                          filled: true,
-                          fillColor: Colors.white,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: const BorderSide(
-                              color: Color(0xFFE2E8EC),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        16,
-                        0,
-                        16,
-                        8,
-                      ),
-                      child: Material(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        child: TabBar(
-                          isScrollable: true,
-                          tabAlignment: TabAlignment.start,
-                          dividerColor: Colors.transparent,
-                          indicatorSize: TabBarIndicatorSize.tab,
-                          indicator: BoxDecoration(
-                            color: const Color(0xFFE5F3F1),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          labelColor: const Color(0xFF087F75),
-                          unselectedLabelColor: const Color(0xFF61717C),
-                          tabs: [
-                            _AdminTab(
-                              icon: Icons.inbox_outlined,
-                              label: tr('الطلبات', 'Requests'),
-                              count: pending.length,
-                            ),
-                            _AdminTab(
-                              icon: Icons.people_outline_rounded,
-                              label: tr('المستخدمون', 'Users'),
-                              count: byEmail.length,
-                            ),
-                            _AdminTab(
-                              icon: Icons.medical_services_outlined,
-                              label: tr('الصلاحيات', 'Access'),
-                              count: approved.length,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: TabBarView(
-                        children: [
-                          _requestsTab(pending),
-                          _usersTab(byEmail),
-                          _subscribersTab(approved),
-                        ],
-                      ),
-                    ),
+                    const Icon(Icons.logout_rounded),
+                    const SizedBox(width: 10),
+                    Text(tr('تسجيل الخروج', 'Sign out')),
                   ],
                 ),
+              ),
+            ],
+            child: Container(
+              width: 42,
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF087F75), Color(0xFF21A99B)],
+                ),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Text(
+                'A',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SizedBox(
+          width: constraints.maxWidth >= 1100 ? 720 : double.infinity,
+          child: _searchField(),
+        ),
+      ),
+    );
+  }
+
+  Widget _searchField() {
+    return TextField(
+      controller: _searchController,
+      onChanged: (value) => setState(() => _query = value),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: tr(
+          'ابحث بالاسم، البريد، الخدمة أو الكود…',
+          'Search name, email, service or code…',
+        ),
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                tooltip: tr('مسح البحث', 'Clear search'),
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _query = '');
+                },
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFDDE5EB)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFF0B8C80), width: 1.5),
         ),
       ),
     );
@@ -360,6 +465,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     required int userCount,
     required int accessCount,
     required int serviceCount,
+    required ValueChanged<int> onSectionSelected,
   }) {
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 16, 0),
@@ -446,6 +552,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                       label: tr('طلبات معلقة', 'Pending'),
                       value: pendingCount,
                       color: const Color(0xFFB45309),
+                      onTap: () => onSectionSelected(1),
                     ),
                   ),
                   SizedBox(
@@ -455,6 +562,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                       label: tr('حسابات الخدمات', 'Accounts'),
                       value: userCount,
                       color: const Color(0xFF2563EB),
+                      onTap: () => onSectionSelected(2),
                     ),
                   ),
                   SizedBox(
@@ -464,6 +572,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                       label: tr('صلاحيات فعّالة', 'Active access'),
                       value: accessCount,
                       color: const Color(0xFF15803D),
+                      onTap: () => onSectionSelected(3),
                     ),
                   ),
                   SizedBox(
@@ -636,15 +745,189 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
             : tr('جرّب كلمة بحث مختلفة.', 'Try a different search term.'),
       );
     }
-    return ListView(
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 96),
-      children: [
-        for (final entry in pending) ...[
-          _requestCard(entry),
-          const SizedBox(height: 10),
-        ],
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 760) return _requestsTable(pending);
+        return ListView(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 96),
+          children: [
+            for (final entry in pending) ...[
+              _requestCard(entry),
+              const SizedBox(height: 10),
+            ],
+          ],
+        );
+      },
     );
+  }
+
+  String _two(int v) => v.toString().padLeft(2, '0');
+
+  Future<void> _replyToRequest(ServiceAccessEntry entry) async {
+    final message = contactReplyText(widget.isArabic);
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('الرد على الطلب', 'Reply to request')),
+        content: Text(
+          '${entry.requesterName ?? entry.email}\n\n"$message"\n\n'
+          '${tr('ستظهر هذه الرسالة للمستخدم مع وسائل التواصل.', 'The user will see this message with the contact options.')}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('إرسال الرد', 'Send reply')),
+          ),
+        ],
+      ),
+    );
+    if (send != true || !mounted) return;
+    await _run(() => _repository.reply(entry.id, message));
+  }
+
+  Widget _requestsTable(List<ServiceAccessEntry> entries) {
+    return SingleChildScrollView(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 96),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: MediaQuery.sizeOf(context).width - 32,
+          ),
+          child: Card(
+            margin: EdgeInsets.zero,
+            elevation: 0,
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(color: Color(0xFFE5EAED)),
+            ),
+            child: DataTable(
+              dataRowMinHeight: 56,
+              dataRowMaxHeight: 64,
+              columns: [
+                DataColumn(label: Text(tr('الحالة', 'Status'))),
+                DataColumn(label: Text(tr('التاريخ', 'Date'))),
+                DataColumn(label: Text(tr('الوقت', 'Time'))),
+                DataColumn(label: Text(tr('الاسم', 'Name'))),
+                DataColumn(label: Text(tr('البريد', 'Email'))),
+                DataColumn(label: Text(tr('الخدمة', 'Service'))),
+                DataColumn(label: Text(tr('الإجراءات', 'Actions'))),
+              ],
+              rows: [
+                for (final entry in entries)
+                  DataRow(
+                    cells: [
+                      DataCell(
+                        _StatusPill(
+                          label: entry.status.label(widget.isArabic),
+                          color: _statusColor(entry.status),
+                        ),
+                      ),
+                      DataCell(Text(_dateText(entry.requestedAt))),
+                      DataCell(Text(_timeText(entry.requestedAt))),
+                      DataCell(Text(entry.requesterName ?? '—')),
+                      DataCell(
+                        Text(entry.email, textDirection: TextDirection.ltr),
+                      ),
+                      DataCell(Text(entry.service!.label(widget.isArabic))),
+                      DataCell(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (entry.status != AccessStatus.approved)
+                              IconButton(
+                                tooltip: tr('قبول', 'Approve'),
+                                color: const Color(0xFF15803D),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _approveRequest(entry),
+                                icon: const Icon(Icons.check_circle_outline),
+                              ),
+                            if (entry.status != AccessStatus.rejected)
+                              IconButton(
+                                tooltip: entry.status == AccessStatus.approved
+                                    ? tr('سحب الصلاحية', 'Revoke')
+                                    : tr('رفض', 'Decline'),
+                                color: const Color(0xFFB91C1C),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _run(
+                                        () => _repository.setStatus(
+                                          entry.id,
+                                          AccessStatus.rejected,
+                                        ),
+                                      ),
+                                icon: const Icon(Icons.cancel_outlined),
+                              ),
+                            if (entry.status == AccessStatus.pending)
+                              IconButton(
+                                tooltip: entry.adminReply == null
+                                    ? tr('رد: تواصل معنا', 'Reply: contact us')
+                                    : tr(
+                                        'تم الرد — إعادة إرسال',
+                                        'Replied — resend',
+                                      ),
+                                color: const Color(0xFF2563EB),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _replyToRequest(entry),
+                                icon: Icon(
+                                  entry.adminReply == null
+                                      ? Icons.reply_rounded
+                                      : Icons.mark_chat_read_outlined,
+                                ),
+                              ),
+                            if (entry.status == AccessStatus.rejected)
+                              IconButton(
+                                tooltip: tr('إعادة للمراجعة', 'Reopen'),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _run(
+                                        () => _repository.setStatus(
+                                          entry.id,
+                                          AccessStatus.pending,
+                                        ),
+                                      ),
+                                icon: const Icon(Icons.undo_rounded),
+                              ),
+                            if (entry.status != AccessStatus.pending)
+                              IconButton(
+                                tooltip: tr('حذف', 'Delete'),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _run(
+                                        () => _repository.remove(entry.id),
+                                      ),
+                                icon: const Icon(Icons.delete_outline_rounded),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _dateText(DateTime? at) {
+    if (at == null) return '—';
+    final l = at.toLocal();
+    return '${l.year}-${_two(l.month)}-${_two(l.day)}';
+  }
+
+  String _timeText(DateTime? at) {
+    if (at == null) return '—';
+    final l = at.toLocal();
+    return '${_two(l.hour)}:${_two(l.minute)}';
   }
 
   Widget _requestCard(ServiceAccessEntry entry) {
@@ -692,6 +975,20 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                 ),
               ],
             ),
+            if (entry.requesterName?.trim().isNotEmpty == true) ...[
+              const SizedBox(height: 12),
+              Text(
+                '${tr('الاسم', 'Name')}: ${entry.requesterName}',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ],
+            if (entry.requestedAt != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                '${_dateText(entry.requestedAt)}  ${_timeText(entry.requestedAt)}',
+                style: const TextStyle(color: Color(0xFF61717C), fontSize: 13),
+              ),
+            ],
             if (entry.workspaceName?.trim().isNotEmpty == true) ...[
               const SizedBox(height: 12),
               Text(
@@ -707,6 +1004,12 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
               spacing: 8,
               runSpacing: 4,
               children: [
+                if (entry.status == AccessStatus.pending)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _replyToRequest(entry),
+                    icon: const Icon(Icons.reply_rounded, size: 18),
+                    label: Text(tr('رد: تواصل معنا', 'Reply: contact us')),
+                  ),
                 if (entry.status != AccessStatus.pending)
                   OutlinedButton.icon(
                     onPressed: _busy
@@ -779,7 +1082,276 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     );
   }
 
+  RegisteredUser? _userFor(String email) {
+    for (final user in _registered) {
+      if (user.email == email.toLowerCase()) return user;
+    }
+    return null;
+  }
+
+  Future<void> _toggleSuspended(RegisteredUser user) async {
+    final suspend = !user.suspended;
+    final ok = await _confirm(
+      suspend
+          ? tr('تعليق الحساب', 'Suspend account')
+          : tr('إلغاء التعليق', 'Reactivate account'),
+      suspend
+          ? tr(
+              'سيتمكن ${user.email} من الدخول لكن الحساب سيبقى مجمداً بدون صلاحيات.',
+              '${user.email} can still sign in but stays frozen with no access.',
+            )
+          : tr(
+              'سيستعيد ${user.email} صلاحياته.',
+              '${user.email} will get their access back.',
+            ),
+    );
+    if (!ok) return;
+    await _run(() => _repository.setSuspended(user.userId, suspend));
+  }
+
+  Future<void> _deleteAccount(String email, RegisteredUser? user) async {
+    final ok = await _confirm(
+      tr('حذف الحساب نهائياً', 'Delete account permanently'),
+      tr(
+        'سيتم حذف $email وكل طلباته وصلاحياته ولا يمكن التراجع.',
+        '$email and all of their requests and access will be removed. This cannot be undone.',
+      ),
+    );
+    if (!ok) return;
+    await _run(() async {
+      if (user != null) {
+        await _repository.deleteUser(user.userId);
+        return;
+      }
+      for (final entry in _entries ?? const <ServiceAccessEntry>[]) {
+        if (entry.email == email) await _repository.remove(entry.id);
+      }
+    });
+  }
+
+  Future<bool> _confirm(String title, String message) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('تأكيد', 'Confirm')),
+          ),
+        ],
+      ),
+    );
+    return result == true && mounted;
+  }
+
   Widget _usersTab(Map<String, List<ServiceAccessEntry>> byEmail) {
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth >= 760
+          ? _usersTables(byEmail)
+          : _usersCards(byEmail),
+    );
+  }
+
+  Widget _usersTables(Map<String, List<ServiceAccessEntry>> byEmail) {
+    final groups = <HospService, List<ServiceAccessEntry>>{};
+    for (final service in _services) {
+      final rows = [
+        for (final list in byEmail.values)
+          for (final entry in list)
+            if (entry.service == service) entry,
+      ]..sort((a, b) => a.email.compareTo(b.email));
+      if (rows.isNotEmpty) groups[service] = rows;
+    }
+    final withEntries = {
+      for (final e in _entries ?? const <ServiceAccessEntry>[]) e.email,
+    };
+    final unassigned = [
+      for (final user in _registered)
+        if (!withEntries.contains(user.email) &&
+            _matches(
+              '${user.email} ${user.fullName ?? ''} ${user.phone ?? ''}',
+            ))
+          user,
+    ];
+    if (groups.isEmpty && unassigned.isEmpty) return _usersCards(byEmail);
+    return ListView(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 96),
+      children: [
+        for (final group in groups.entries)
+          _userGroup(
+            title: group.key.label(widget.isArabic),
+            icon: group.key.icon,
+            rows: [
+              for (final entry in group.value)
+                _userRow(entry.email, entry: entry),
+            ],
+          ),
+        if (unassigned.isNotEmpty)
+          _userGroup(
+            title: tr('بدون خدمة', 'No service'),
+            icon: Icons.person_off_outlined,
+            rows: [for (final user in unassigned) _userRow(user.email)],
+          ),
+      ],
+    );
+  }
+
+  Widget _userGroup({
+    required String title,
+    required IconData icon,
+    required List<DataRow> rows,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 20, color: const Color(0xFF087F75)),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _CountPill(count: rows.length),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: MediaQuery.sizeOf(context).width - 32,
+              ),
+              child: Card(
+                margin: EdgeInsets.zero,
+                elevation: 0,
+                color: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: const BorderSide(color: Color(0xFFE5EAED)),
+                ),
+                child: DataTable(
+                  columns: [
+                    DataColumn(label: Text(tr('الاسم', 'Name'))),
+                    DataColumn(label: Text(tr('البريد', 'Email'))),
+                    DataColumn(label: Text(tr('الهاتف', 'Phone'))),
+                    DataColumn(label: Text(tr('التسجيل', 'Registered'))),
+                    DataColumn(label: Text(tr('آخر ظهور', 'Last seen'))),
+                    DataColumn(label: Text(tr('الصلاحية', 'Access'))),
+                    DataColumn(label: Text(tr('الحساب', 'Account'))),
+                    DataColumn(label: Text(tr('تحكم', 'Manage'))),
+                  ],
+                  rows: rows,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  DataRow _userRow(String email, {ServiceAccessEntry? entry}) {
+    final user = _userFor(email);
+    final name = user?.fullName?.trim().isNotEmpty == true
+        ? user!.fullName!
+        : (entry?.requesterName ?? '—');
+    final suspended = user?.suspended ?? false;
+    return DataRow(
+      cells: [
+        DataCell(Text(name)),
+        DataCell(Text(email, textDirection: TextDirection.ltr)),
+        DataCell(Text(user?.phone ?? '—', textDirection: TextDirection.ltr)),
+        DataCell(Text(_dateText(user?.createdAt))),
+        DataCell(Text(formatLastSeen(user?.lastSeen, widget.isArabic))),
+        DataCell(
+          entry == null
+              ? const Text('—')
+              : _StatusPill(
+                  label: entry.status.label(widget.isArabic),
+                  color: _statusColor(entry.status),
+                ),
+        ),
+        DataCell(
+          _StatusPill(
+            label: suspended ? tr('مجمّد', 'Suspended') : tr('نشط', 'Active'),
+            color: suspended
+                ? const Color(0xFFB91C1C)
+                : const Color(0xFF15803D),
+          ),
+        ),
+        DataCell(
+          PopupMenuButton<String>(
+            enabled: !_busy,
+            onSelected: (value) {
+              switch (value) {
+                case 'approve':
+                  _approveRequest(entry!);
+                case 'revoke':
+                  _run(
+                    () =>
+                        _repository.setStatus(entry!.id, AccessStatus.rejected),
+                  );
+                case 'remove':
+                  _run(() => _repository.remove(entry!.id));
+                case 'suspend':
+                  _toggleSuspended(user!);
+                case 'delete':
+                  _deleteAccount(email, user);
+              }
+            },
+            itemBuilder: (_) => [
+              if (entry != null && entry.status != AccessStatus.approved)
+                PopupMenuItem(
+                  value: 'approve',
+                  child: Text(tr('منح الصلاحية', 'Grant access')),
+                ),
+              if (entry != null && entry.status == AccessStatus.approved)
+                PopupMenuItem(
+                  value: 'revoke',
+                  child: Text(tr('سحب الصلاحية', 'Revoke access')),
+                ),
+              if (entry != null)
+                PopupMenuItem(
+                  value: 'remove',
+                  child: Text(tr('إزالة من الخدمة', 'Remove from service')),
+                ),
+              if (user != null)
+                PopupMenuItem(
+                  value: 'suspend',
+                  child: Text(
+                    suspended
+                        ? tr('إلغاء تعليق الحساب', 'Reactivate account')
+                        : tr('تعليق الحساب', 'Suspend account'),
+                  ),
+                ),
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  tr('حذف الحساب', 'Delete account'),
+                  style: const TextStyle(color: Color(0xFFB91C1C)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _usersCards(Map<String, List<ServiceAccessEntry>> byEmail) {
     if (byEmail.isEmpty) {
       return _EmptyAdminState(
         icon: _query.isEmpty
@@ -854,6 +1426,35 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                       _CountPill(
                         count: byEmail[email]!.length,
                         label: tr('خدمات', 'services'),
+                      ),
+                      PopupMenuButton<String>(
+                        enabled: !_busy,
+                        onSelected: (value) {
+                          final user = _userFor(email);
+                          if (value == 'suspend' && user != null) {
+                            _toggleSuspended(user);
+                          } else if (value == 'delete') {
+                            _deleteAccount(email, user);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (_userFor(email) != null)
+                            PopupMenuItem(
+                              value: 'suspend',
+                              child: Text(
+                                _userFor(email)!.suspended
+                                    ? tr(
+                                        'إلغاء تعليق الحساب',
+                                        'Reactivate account',
+                                      )
+                                    : tr('تعليق الحساب', 'Suspend account'),
+                              ),
+                            ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(tr('حذف الحساب', 'Delete account')),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1016,31 +1617,354 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
   }
 }
 
-class _AdminTab extends StatelessWidget {
-  const _AdminTab({
+class _AdminSidebar extends StatelessWidget {
+  const _AdminSidebar({
+    required this.selected,
+    required this.isArabic,
+    required this.pendingCount,
+    required this.userCount,
+    required this.accessCount,
+    required this.onSelected,
+    required this.onAddUser,
+    this.onRefresh,
+  });
+
+  final int selected;
+  final bool isArabic;
+  final int pendingCount;
+  final int userCount;
+  final int accessCount;
+  final ValueChanged<int> onSelected;
+  final VoidCallback onAddUser;
+  final VoidCallback? onRefresh;
+
+  String tr(String ar, String en) => isArabic ? ar : en;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 256,
+      child: Material(
+        color: Colors.white,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF075E59), Color(0xFF17A296)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(15),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x33075E59),
+                            blurRadius: 12,
+                            offset: Offset(0, 5),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.admin_panel_settings_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr('HospMaster', 'HospMaster'),
+                            style: const TextStyle(
+                              color: Color(0xFF172B4D),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 17,
+                            ),
+                          ),
+                          Text(
+                            tr('مركز الإدارة', 'Admin workspace'),
+                            style: const TextStyle(
+                              color: Color(0xFF71808A),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 22),
+                child: Divider(height: 1),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 18, 22, 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    tr('إدارة النظام', 'SYSTEM MANAGEMENT'),
+                    style: const TextStyle(
+                      color: Color(0xFF9AA8B3),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    _SidebarItem(
+                      icon: Icons.space_dashboard_rounded,
+                      label: tr('لوحة المؤشرات', 'Dashboard'),
+                      selected: selected == 0,
+                      onTap: () => onSelected(0),
+                    ),
+                    _SidebarItem(
+                      icon: Icons.inbox_rounded,
+                      label: tr('الطلبات', 'Requests'),
+                      count: pendingCount,
+                      countColor: const Color(0xFFB45309),
+                      selected: selected == 1,
+                      onTap: () => onSelected(1),
+                    ),
+                    _SidebarItem(
+                      icon: Icons.groups_2_rounded,
+                      label: tr('المستخدمون', 'Users'),
+                      count: userCount,
+                      selected: selected == 2,
+                      onTap: () => onSelected(2),
+                    ),
+                    _SidebarItem(
+                      icon: Icons.verified_user_rounded,
+                      label: tr('الصلاحيات', 'Access'),
+                      count: accessCount,
+                      selected: selected == 3,
+                      onTap: () => onSelected(3),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: onAddUser,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF087F75),
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                        ),
+                        icon: const Icon(Icons.person_add_alt_1_rounded),
+                        label: Text(tr('إضافة مستخدم', 'Add user')),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TextButton.icon(
+                        onPressed: onRefresh,
+                        icon: const Icon(Icons.sync_rounded, size: 18),
+                        label: Text(tr('تحديث البيانات', 'Refresh data')),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarItem extends StatelessWidget {
+  const _SidebarItem({
     required this.icon,
     required this.label,
-    required this.count,
+    required this.selected,
+    required this.onTap,
+    this.count,
+    this.countColor,
   });
 
   final IconData icon;
   final String label;
-  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+  final int? count;
+  final Color? countColor;
 
   @override
-  Widget build(BuildContext context) => Tab(
-    height: 52,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 19),
-        const SizedBox(width: 8),
-        Text(label),
-        const SizedBox(width: 7),
-        _CountPill(count: count),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(13),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFFE7F5F2) : Colors.transparent,
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 21,
+                color: selected
+                    ? const Color(0xFF087F75)
+                    : const Color(0xFF6B7B8C),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: selected
+                        ? const Color(0xFF075E59)
+                        : const Color(0xFF3D4C5C),
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+              if (count != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (countColor ?? const Color(0xFF087F75)).withValues(
+                      alpha: 0.11,
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      color: countColor ?? const Color(0xFF087F75),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AdminMobileNav extends StatelessWidget {
+  const _AdminMobileNav({
+    required this.selected,
+    required this.isArabic,
+    required this.pendingCount,
+    required this.onSelected,
+  });
+
+  final int selected;
+  final bool isArabic;
+  final int pendingCount;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = isArabic
+        ? ['المؤشرات', 'الطلبات', 'المستخدمون', 'الصلاحيات']
+        : ['Dashboard', 'Requests', 'Users', 'Access'];
+    final icons = [
+      Icons.space_dashboard_rounded,
+      Icons.inbox_rounded,
+      Icons.groups_2_rounded,
+      Icons.verified_user_rounded,
+    ];
+    return SizedBox(
+      height: 58,
+      child: ListView.separated(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 2, 16, 8),
+        scrollDirection: Axis.horizontal,
+        itemCount: labels.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) => ChoiceChip(
+          showCheckmark: false,
+          avatar: Icon(icons[index], size: 17),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(labels[index]),
+              if (index == 1 && pendingCount > 0) ...[
+                const SizedBox(width: 6),
+                Text(
+                  '$pendingCount',
+                  style: const TextStyle(
+                    color: Color(0xFFB45309),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          selected: selected == index,
+          onSelected: (_) => onSelected(index),
+          selectedColor: const Color(0xFFE0F3EF),
+          side: BorderSide(
+            color: selected == index
+                ? const Color(0xFF87C9BE)
+                : const Color(0xFFDDE5EB),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ErrorPane extends StatelessWidget {
+  const _ErrorPane({
+    required this.error,
+    required this.isArabic,
+    required this.onRetry,
+  });
+
+  final String error;
+  final bool isArabic;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: _EmptyAdminState(
+        icon: Icons.cloud_off_outlined,
+        title: isArabic
+            ? 'تعذر تحميل بيانات الإدارة'
+            : 'Could not load admin data',
+        message: error,
+        actionLabel: isArabic ? 'إعادة المحاولة' : 'Try again',
+        onAction: onRetry,
+      ),
+    );
+  }
 }
 
 class _AdminStatCard extends StatelessWidget {
@@ -1049,58 +1973,73 @@ class _AdminStatCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.color,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
   final int value;
   final Color color;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(minHeight: 76),
-    padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 12, 10),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(17),
-      border: Border.all(color: const Color(0xFFE5EAED)),
-    ),
-    child: Row(
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(13),
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(17),
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 76),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: const Color(0xFFE5EAED)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: color, size: 21),
           ),
-          child: Icon(icon, color: color, size: 21),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$value',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  height: 1.1,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$value',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Color(0xFF71808A), fontSize: 11),
-              ),
-            ],
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF71808A),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+          if (onTap != null)
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: Color(0xFFA7B3BC),
+              size: 18,
+            ),
+        ],
+      ),
     ),
   );
 }

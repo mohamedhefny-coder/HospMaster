@@ -56,6 +56,84 @@ class ContactUsButton extends StatelessWidget {
   }
 }
 
+List<_Channel> _contactChannels(bool isArabic) {
+  String tr(String ar, String en) => isArabic ? ar : en;
+  return [
+    _Channel(
+      FontAwesomeIcons.phone,
+      tr('اتصال', 'Call'),
+      const Color(0xFF1585A6),
+      Uri(scheme: 'tel', path: _phone),
+    ),
+    _Channel(
+      FontAwesomeIcons.whatsapp,
+      'WhatsApp',
+      const Color(0xFF25D366),
+      Uri.parse('https://wa.me/$_intlPhone'),
+    ),
+    _Channel(
+      FontAwesomeIcons.telegram,
+      'Telegram',
+      const Color(0xFF229ED9),
+      Uri.parse('https://t.me/+$_intlPhone'),
+    ),
+    _Channel(
+      FontAwesomeIcons.envelope,
+      tr('بريد', 'Email'),
+      const Color(0xFFE8710A),
+      Uri(scheme: 'mailto', path: _email),
+    ),
+  ];
+}
+
+/// Dialog listing the ways to reach the company.
+Future<void> showContactDialog(BuildContext context, {required bool isArabic}) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Directionality(
+      textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+      child: AlertDialog(
+        title: Text(isArabic ? 'وسائل التواصل' : 'Contact us'),
+        content: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 20,
+          runSpacing: 24,
+          children: [
+            for (final channel in _contactChannels(isArabic))
+              _ChannelButton(
+                channel: channel,
+                onTap: () async {
+                  var ok = false;
+                  try {
+                    ok = await launchUrl(
+                      channel.uri,
+                      mode: LaunchMode.externalApplication,
+                    );
+                  } catch (_) {}
+                  if (!ok && dialogContext.mounted) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          isArabic ? 'تعذّر فتح الرابط' : 'Could not open link',
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(isArabic ? 'إغلاق' : 'Close'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class ContactUsPage extends StatelessWidget {
   const ContactUsPage({super.key, required this.isArabic});
 
@@ -77,32 +155,7 @@ class ContactUsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = <_Channel>[
-      _Channel(
-        FontAwesomeIcons.phone,
-        tr('اتصال', 'Call'),
-        const Color(0xFF1585A6),
-        Uri(scheme: 'tel', path: _phone),
-      ),
-      _Channel(
-        FontAwesomeIcons.whatsapp,
-        'WhatsApp',
-        const Color(0xFF25D366),
-        Uri.parse('https://wa.me/$_intlPhone'),
-      ),
-      _Channel(
-        FontAwesomeIcons.telegram,
-        'Telegram',
-        const Color(0xFF229ED9),
-        Uri.parse('https://t.me/+$_intlPhone'),
-      ),
-      _Channel(
-        FontAwesomeIcons.envelope,
-        tr('بريد', 'Email'),
-        const Color(0xFFE8710A),
-        Uri(scheme: 'mailto', path: _email),
-      ),
-    ];
+    final items = _contactChannels(isArabic);
     return Directionality(
       textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(

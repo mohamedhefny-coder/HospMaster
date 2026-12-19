@@ -344,6 +344,9 @@ class ServiceAccessEntry {
     this.workspaceId,
     this.workspaceCode,
     this.workspaceName,
+    this.requesterName,
+    this.adminReply,
+    this.repliedAt,
   });
 
   factory ServiceAccessEntry.fromRow(
@@ -351,6 +354,9 @@ class ServiceAccessEntry {
     Iterable<HospService> availableServices = HospService.values,
   }) {
     return ServiceAccessEntry(
+      requesterName: row['requester_name'] as String?,
+      adminReply: row['admin_reply'] as String?,
+      repliedAt: DateTime.tryParse(row['replied_at'] as String? ?? ''),
       id: row['id'] as String,
       userId: row['user_id'] as String?,
       email: (row['email'] as String? ?? '').toLowerCase(),
@@ -376,7 +382,15 @@ class ServiceAccessEntry {
   final String? workspaceId;
   final String? workspaceCode;
   final String? workspaceName;
+  final String? requesterName;
+  final String? adminReply;
+  final DateTime? repliedAt;
 }
+
+/// The reply the admin sends when a request needs a subscription first.
+String contactReplyText(bool isArabic) => isArabic
+    ? 'تواصل معنا لتفعيل اشتراكك'
+    : 'Contact us to activate your subscription';
 
 class ServiceWorkspace {
   const ServiceWorkspace({
@@ -421,6 +435,11 @@ class RegisteredUser {
     required this.userId,
     required this.email,
     this.lastSeen,
+    this.fullName,
+    this.phone,
+    this.provider,
+    this.createdAt,
+    this.suspended = false,
   });
 
   factory RegisteredUser.fromRow(Map<String, dynamic> row) {
@@ -428,12 +447,22 @@ class RegisteredUser {
       userId: row['user_id'] as String,
       email: (row['email'] as String? ?? '').toLowerCase(),
       lastSeen: DateTime.tryParse(row['last_seen_at'] as String? ?? ''),
+      fullName: row['full_name'] as String?,
+      phone: row['phone'] as String?,
+      provider: row['provider'] as String?,
+      createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
+      suspended: row['suspended'] == true,
     );
   }
 
   final String userId;
   final String email;
   final DateTime? lastSeen;
+  final String? fullName;
+  final String? phone;
+  final String? provider;
+  final DateTime? createdAt;
+  final bool suspended;
 }
 
 /// Human readable "last seen" text, e.g. "منذ 5 دقيقة" / "5 min ago".
@@ -489,6 +518,7 @@ class ServiceAccess {
     this.availableServices = HospService.values,
     this.workspaceIds = const {},
     this.workspaceCodes = const {},
+    this.replies = const {},
   });
 
   factory ServiceAccess.forUser(
@@ -502,6 +532,7 @@ class ServiceAccess {
     final statuses = <HospService, AccessStatus>{};
     final workspaceIds = <HospService, String>{};
     final workspaceCodes = <HospService, String>{};
+    final replies = <HospService, String>{};
     for (final entry in entries) {
       final service = entry.service;
       if (service == null) continue;
@@ -513,6 +544,10 @@ class ServiceAccess {
             ? service
             : service.withDisplayName(displayName);
         statuses[accessService] = entry.status;
+        if (entry.status == AccessStatus.pending &&
+            entry.adminReply?.trim().isNotEmpty == true) {
+          replies[accessService] = entry.adminReply!.trim();
+        }
         if (entry.status == AccessStatus.approved) {
           if (entry.workspaceId case final id?) {
             workspaceIds[accessService] = id;
@@ -535,6 +570,7 @@ class ServiceAccess {
       availableServices: services,
       workspaceIds: workspaceIds,
       workspaceCodes: workspaceCodes,
+      replies: replies,
     );
   }
 
@@ -543,6 +579,7 @@ class ServiceAccess {
   final List<HospService> availableServices;
   final Map<HospService, String> workspaceIds;
   final Map<HospService, String> workspaceCodes;
+  final Map<HospService, String> replies;
 
   Set<HospService> get approved => {
     for (final entry in statuses.entries)
@@ -747,9 +784,13 @@ class ServiceAccessRepository {
   }
 
   /// Files pending requests for services the user has no row for yet.
-  Future<void> request(Iterable<HospService> services) async {
+  Future<void> request(
+    Iterable<HospService> services, {
+    String? requesterName,
+  }) async {
     final user = _user;
     if (user == null || services.isEmpty) return;
+    final name = requesterName?.trim();
     await _client.from(_table).insert([
       for (final service in services)
         {
@@ -757,6 +798,7 @@ class ServiceAccessRepository {
           'email': (user.email ?? '').toLowerCase(),
           'service': service.key,
           'status': 'pending',
+          if (name != null && name.isNotEmpty) 'requester_name': name,
         },
     ]);
   }
@@ -774,6 +816,43 @@ class ServiceAccessRepository {
       for (final row in rows)
         RegisteredUser.fromRow(Map<String, dynamic>.from(row as Map)),
     ];
+  }
+
+  /// Admin only: like [listUsers] plus profile data and suspension state.
+  /// Falls back to the basic directory until the account-controls migration
+  /// has run.
+  Future<List<RegisteredUser>> listUsersDetailed() async {
+    try {
+      final rows =
+          await _client.rpc('admin_list_users_detailed') as List<dynamic>;
+      return [
+        for (final row in rows)
+          RegisteredUser.fromRow(Map<String, dynamic>.from(row as Map)),
+      ];
+    } on PostgrestException {
+      return listUsers();
+    }
+  }
+
+  Future<void> setSuspended(String userId, bool suspended) async {
+    await _client.rpc(
+      'admin_set_suspended',
+      params: {'p_user_id': userId, 'p_suspended': suspended},
+    );
+  }
+
+  Future<void> deleteUser(String userId) async {
+    await _client.rpc('admin_delete_user', params: {'p_user_id': userId});
+  }
+
+  /// Whether the signed-in account is frozen. Missing migration means no.
+  Future<bool> isMySuspended() async {
+    if (_user == null) return false;
+    try {
+      return await _client.rpc('my_account_suspended') == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Stamps the signed-in user's last activity. Failures are ignored so a
@@ -802,6 +881,17 @@ class ServiceAccessRepository {
 
   Future<void> remove(String id) async {
     await _client.from(_table).delete().eq('id', id);
+  }
+
+  /// Admin only: leaves the request pending and tells the user to get in touch.
+  Future<void> reply(String id, String message) async {
+    await _client
+        .from(_table)
+        .update({
+          'admin_reply': message,
+          'replied_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', id);
   }
 
   /// Pre-approves [services] for [email]. The user receives them when they

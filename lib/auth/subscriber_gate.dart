@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:hospmaster/auth/service_access.dart';
+import 'package:hospmaster/shared/contact_us_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef DashboardBuilder =
@@ -37,6 +38,11 @@ String accessErrorMessage(Object error, bool isArabic) {
     return isArabic
         ? 'ميزة أكواد مساحات الخدمة غير مفعلة. شغّل supabase/migrations/20261203_service_workspaces.sql في Supabase ثم أعد المحاولة.'
         : 'Service workspace codes are not enabled. Run supabase/migrations/20261203_service_workspaces.sql in Supabase and try again.';
+  }
+  if (text.contains('requester_name') || text.contains('admin_reply')) {
+    return isArabic
+        ? 'شغّل supabase/migrations/20261220_service_request_details.sql في Supabase ثم أعد المحاولة.'
+        : 'Run supabase/migrations/20261220_service_request_details.sql in Supabase and try again.';
   }
   if (text.contains('PGRST205') || text.contains('service_access')) {
     return isArabic
@@ -79,6 +85,7 @@ class SubscriberGate extends StatefulWidget {
 
 class _SubscriberGateState extends State<SubscriberGate> {
   ServiceAccess? _access;
+  bool _suspended = false;
   Object? _error;
   StreamSubscription<AuthState>? _authSub;
   Timer? _presenceTimer;
@@ -115,8 +122,15 @@ class _SubscriberGateState extends State<SubscriberGate> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final access = await ServiceAccessRepository().loadMine();
-      if (mounted) setState(() => _access = access);
+      final repository = ServiceAccessRepository();
+      final access = await repository.loadMine();
+      final suspended = !access.isAdmin && await repository.isMySuspended();
+      if (mounted) {
+        setState(() {
+          _access = access;
+          _suspended = suspended;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
@@ -125,6 +139,59 @@ class _SubscriberGateState extends State<SubscriberGate> {
   @override
   Widget build(BuildContext context) {
     final access = _access;
+    if (access != null && _suspended) {
+      return Directionality(
+        textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.lock_outline_rounded,
+                      size: 64,
+                      color: Color(0xFFB45309),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      tr('حسابك مجمّد', 'Your account is frozen'),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      tr(
+                        'تم تعليق حسابك مؤقتاً. تواصل معنا لإعادة التفعيل.',
+                        'Your account is temporarily suspended. Contact us to reactivate it.',
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: () =>
+                          showContactDialog(context, isArabic: widget.isArabic),
+                      icon: const Icon(Icons.support_agent_rounded),
+                      label: Text(tr('وسائل التواصل', 'Contact us')),
+                    ),
+                    TextButton(
+                      onPressed: _load,
+                      child: Text(tr('تحديث', 'Refresh')),
+                    ),
+                    TextButton(
+                      onPressed: () => Supabase.instance.client.auth.signOut(),
+                      child: Text(tr('تسجيل الخروج', 'Sign out')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (access != null && access.hasAccess) {
       return widget.dashboardBuilder(context, false, access.approved);
     }
@@ -191,6 +258,7 @@ class ServiceRequestPage extends StatefulWidget {
 class _ServiceRequestPageState extends State<ServiceRequestPage> {
   late ServiceAccess? _access = widget.initialAccess;
   final Set<HospService> _selected = {};
+  final _nameController = TextEditingController();
   ServiceCategory? _category;
   bool _busy = false;
   String? _error;
@@ -201,6 +269,12 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
   void initState() {
     super.initState();
     if (_access == null) _refresh();
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -231,7 +305,10 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
       _error = null;
     });
     try {
-      await ServiceAccessRepository().request(_selected);
+      await ServiceAccessRepository().request(
+        _selected,
+        requesterName: _nameController.text,
+      );
       _selected.clear();
       await _refresh();
     } catch (e) {
@@ -317,6 +394,7 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
                           service,
                           access.statuses[service],
                           access.workspaceCodes[service],
+                          access.replies[service],
                         ),
                   ] else ...[
                     Align(
@@ -333,6 +411,7 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
                           service,
                           access.statuses[service],
                           access.workspaceCodes[service],
+                          access.replies[service],
                         ),
                   ],
                   if (_error != null) ...[
@@ -345,8 +424,24 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
                     ),
                   ],
                   const SizedBox(height: 16),
+                  TextField(
+                    controller: _nameController,
+                    onChanged: (_) => setState(() {}),
+                    textInputAction: TextInputAction.done,
+                    decoration: InputDecoration(
+                      labelText: tr('الاسم', 'Your name'),
+                      prefixIcon: const Icon(Icons.person_outline_rounded),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: _busy || _selected.isEmpty ? null : _submit,
+                    onPressed:
+                        _busy ||
+                            _selected.isEmpty ||
+                            _nameController.text.trim().isEmpty
+                        ? null
+                        : _submit,
                     child: _busy
                         ? const SizedBox(
                             width: 20,
@@ -368,13 +463,30 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
     HospService service,
     AccessStatus? status,
     String? workspaceCode,
+    String? reply,
   ) {
     if (status != null) {
       return Card(
         child: ListTile(
           leading: Icon(service.icon),
           title: Text(service.label(widget.isArabic)),
-          subtitle: workspaceCode == null
+          subtitle: reply != null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      reply,
+                      style: const TextStyle(color: Color(0xFFB45309)),
+                    ),
+                    TextButton.icon(
+                      onPressed: () =>
+                          showContactDialog(context, isArabic: widget.isArabic),
+                      icon: const Icon(Icons.support_agent_rounded, size: 18),
+                      label: Text(tr('وسائل التواصل', 'Contact us')),
+                    ),
+                  ],
+                )
+              : workspaceCode == null
               ? null
               : Text(
                   '${tr('كود المشاركة', 'Workspace code')}: $workspaceCode',
