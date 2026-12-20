@@ -333,6 +333,22 @@ class _PediatricSurgeryDoctorsPageState
     }
   }
 
+  /// Doctors with the most cases first; ties keep their original order.
+  List<_PediatricDoctor> get _doctorsByCaseCount {
+    final counts = <String, int>{};
+    for (final patient in _patients) {
+      counts[patient.doctor] = (counts[patient.doctor] ?? 0) + 1;
+    }
+    final indexed = _doctors.indexed.toList()
+      ..sort((a, b) {
+        final byCount = (counts[b.$2.name] ?? 0).compareTo(
+          counts[a.$2.name] ?? 0,
+        );
+        return byCount != 0 ? byCount : a.$1.compareTo(b.$1);
+      });
+    return [for (final entry in indexed) entry.$2];
+  }
+
   int _countForStage(String stage) =>
       _patients.where((patient) => patient.workflowStage == stage).length;
 
@@ -533,7 +549,7 @@ class _PediatricSurgeryDoctorsPageState
                   ),
                 ),
               const SizedBox(height: 16),
-              for (final doctor in _doctors) ...[
+              for (final doctor in _doctorsByCaseCount) ...[
                 _ModernDoctorCard(
                   badge: widget.customList
                       ? widget.title
@@ -2554,6 +2570,18 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
   }
 
   Future<void> _showPatientDetails(_WaitingPatient patient) {
+    final opSuggestions = <String>{};
+    final surgeons = <String>{..._doctorOptions};
+    for (final other in _waitingPatients) {
+      for (final entry in other.opDetails) {
+        final text = entry.text.trim();
+        if (text.isNotEmpty) opSuggestions.add(text);
+        final by = entry.by
+            .map((name) => name.trim())
+            .where((n) => n.isNotEmpty);
+        surgeons.addAll(by);
+      }
+    }
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -2563,6 +2591,9 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
         formatDate: _formatDate,
         onSave: (updated) => _savePatientDetails(patient, updated),
         onEditBasics: () => _showAddPatientDialog(patient),
+        opSuggestions: opSuggestions.toList(growable: false),
+        surgeonOptions: surgeons.toList(growable: false),
+        isAdmin: _isAdmin,
       ),
     );
   }
@@ -4967,250 +4998,251 @@ class _WaitingPatientCard extends StatelessWidget {
     final diagnosisHasArabic = _arabicLetterPattern.hasMatch(patient.diagnosis);
 
     return RepaintBoundary(
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: onViewPressed,
-          child: Container(
-            padding: const EdgeInsets.all(1),
-            decoration: BoxDecoration(
-              color: accentColor.withValues(alpha: 0.32),
-              borderRadius: BorderRadius.circular(22),
+      child: Container(
+        padding: const EdgeInsets.all(1),
+        decoration: BoxDecoration(
+          color: accentColor.withValues(alpha: 0.32),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(21),
+            color: const Color(0xFF6082B6),
+            border: Border.all(
+              color: accentColor.withValues(alpha: 0.48),
+              width: 1.2,
             ),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(21),
-                color: const Color(0xFF6082B6),
-                border: Border.all(
-                  color: accentColor.withValues(alpha: 0.48),
-                  width: 1.2,
-                ),
-              ),
-              child: Stack(
+          ),
+          child: Stack(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 9,
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.38),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.white.withValues(alpha: 0.07),
+                          blurRadius: 10,
+                          spreadRadius: 1,
                         ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.38),
+                      ],
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 30),
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 7),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(9),
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              blurRadius: 10,
-                              spreadRadius: 1,
+                          child: Text(
+                            '$sequenceNumber',
+                            style: TextStyle(
+                              color: accentColor,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
                             ),
-                          ],
+                          ),
                         ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Container(
-                              constraints: const BoxConstraints(minWidth: 30),
-                              height: 28,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                              ),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: Text(
-                                '$sequenceNumber',
-                                style: TextStyle(
-                                  color: accentColor,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _MarqueePatientName(name: patient.name),
-                                  if (showStageBadge || showPriorityBadge) ...[
-                                    const SizedBox(height: 6),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 6,
-                                      children: [
-                                        if (showStageBadge)
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 3,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: accentColor.withValues(
-                                                alpha: 0.16,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                            ),
-                                            child: Text(
-                                              _stageLabel(),
-                                              style: TextStyle(
-                                                color: accentColor,
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 11,
-                                              ),
-                                            ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _MarqueePatientName(name: patient.name),
+                              if (showStageBadge || showPriorityBadge) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    if (showStageBadge)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: accentColor.withValues(
+                                            alpha: 0.16,
                                           ),
-                                        if (onCallStatusChanged != null)
-                                          _CallStatusButton(
-                                            status: patient.callStatus,
-                                            onChanged: onCallStatusChanged!,
+                                          borderRadius: BorderRadius.circular(
+                                            999,
                                           ),
-                                        if (showPriorityBadge)
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 3,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFFEE2E2),
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                            ),
-                                            child: Text(
-                                              priority,
-                                              style: const TextStyle(
-                                                color: Color(0xFFB91C1C),
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 11,
-                                              ),
-                                            ),
+                                        ),
+                                        child: Text(
+                                          _stageLabel(),
+                                          style: TextStyle(
+                                            color: accentColor,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 11,
                                           ),
-                                      ],
-                                    ),
+                                        ),
+                                      ),
+                                    if (onCallStatusChanged != null)
+                                      _CallStatusButton(
+                                        status: patient.callStatus,
+                                        onChanged: onCallStatusChanged!,
+                                      ),
+                                    if (showPriorityBadge)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFEE2E2),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          priority,
+                                          style: const TextStyle(
+                                            color: Color(0xFFB91C1C),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ),
                                   ],
-                                ],
-                              ),
-                            ),
-                            if (patient.notes.trim().isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              _PatientNoteBadge(
-                                onPressed: () => _showPatientNoteDialog(
-                                  context,
-                                  patient.notes,
                                 ),
-                              ),
+                              ],
                             ],
-                            const SizedBox(width: 8),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 112),
-                              child: _InfoChip(
-                                label: patient.diagnosis,
-                                accentColor: accentColor,
-                                backgroundColor: Colors.white.withValues(
-                                  alpha: 0.82,
+                          ),
+                        ),
+                        if (patient.notes.trim().isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          _PatientNoteBadge(
+                            onPressed: () =>
+                                _showPatientNoteDialog(context, patient.notes),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 112),
+                          child: _InfoChip(
+                            label: patient.diagnosis,
+                            accentColor: accentColor,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.82,
+                            ),
+                            textAlign: diagnosisHasArabic
+                                ? TextAlign.right
+                                : TextAlign.left,
+                            textDirection: diagnosisHasArabic
+                                ? TextDirection.rtl
+                                : TextDirection.ltr,
+                            horizontalPadding: 6,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _PatientActionsMenu(
+                              accentColor: accentColor,
+                              hasPhone: patient.phone.trim().isNotEmpty,
+                              onEditPressed: onEditPressed,
+                              onAddToOperationListPressed:
+                                  onAddToOperationListPressed,
+                              onRemoveFromOperationListPressed:
+                                  onRemoveFromOperationListPressed,
+                              onCallPressed: () =>
+                                  _callPhone(context, patient.phone),
+                              onDeletePressed: onDeletePressed,
+                              onMoveToFollowUpPressed: onMoveToFollowUpPressed,
+                              onMoveToAdmissionPressed:
+                                  onMoveToAdmissionPressed,
+                              onMoveToStagedOperationsPressed:
+                                  onMoveToStagedOperationsPressed,
+                              onMoveToPicuPressed: onMoveToPicuPressed,
+                              onMoveToNicuPressed: onMoveToNicuPressed,
+                              onMoveToWaitingPressed: onMoveToWaitingPressed,
+                            ),
+                            SizedBox(
+                              width: 30,
+                              height: 30,
+                              child: IconButton(
+                                tooltip: 'تفاصيل العملية والصور',
+                                onPressed: onViewPressed,
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 30,
+                                  height: 30,
                                 ),
-                                textAlign: diagnosisHasArabic
-                                    ? TextAlign.right
-                                    : TextAlign.left,
-                                textDirection: diagnosisHasArabic
-                                    ? TextDirection.rtl
-                                    : TextDirection.ltr,
-                                horizontalPadding: 6,
+                                icon: const _ScalpelIcon(),
                               ),
                             ),
-                            const SizedBox(width: 4),
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _PatientActionsMenu(
-                                  accentColor: accentColor,
-                                  hasPhone: patient.phone.trim().isNotEmpty,
-                                  onEditPressed: onEditPressed,
-                                  onAddToOperationListPressed:
-                                      onAddToOperationListPressed,
-                                  onRemoveFromOperationListPressed:
-                                      onRemoveFromOperationListPressed,
-                                  onCallPressed: () =>
-                                      _callPhone(context, patient.phone),
-                                  onDeletePressed: onDeletePressed,
-                                  onMoveToFollowUpPressed:
-                                      onMoveToFollowUpPressed,
-                                  onMoveToAdmissionPressed:
-                                      onMoveToAdmissionPressed,
-                                  onMoveToStagedOperationsPressed:
-                                      onMoveToStagedOperationsPressed,
-                                  onMoveToPicuPressed: onMoveToPicuPressed,
-                                  onMoveToNicuPressed: onMoveToNicuPressed,
-                                  onMoveToWaitingPressed:
-                                      onMoveToWaitingPressed,
-                                ),
-                                if (patient.images.isNotEmpty)
-                                  SizedBox(
+                            if (patient.images.isNotEmpty)
+                              SizedBox(
+                                width: 30,
+                                height: 30,
+                                child: IconButton(
+                                  tooltip: 'عرض صور المريض',
+                                  onPressed: onImagesPressed,
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints.tightFor(
                                     width: 30,
                                     height: 30,
-                                    child: IconButton(
-                                      tooltip: 'عرض صور المريض',
-                                      onPressed: onImagesPressed,
-                                      visualDensity: VisualDensity.compact,
-                                      padding: EdgeInsets.zero,
-                                      constraints:
-                                          const BoxConstraints.tightFor(
-                                            width: 30,
-                                            height: 30,
-                                          ),
-                                      icon: const Icon(
-                                        Icons.image_outlined,
-                                        color: Colors.white,
-                                        size: 21,
-                                      ),
-                                    ),
                                   ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _InfoChip(
-                                icon: Icons.person_pin_outlined,
-                                label: patient.doctor,
-                                accentColor: const Color(0xFFB7791F),
-                                gradient: const LinearGradient(
-                                  colors: [
-                                    Color(0xFFFFF1A8),
-                                    Color(0xFFE8A317),
-                                  ],
-                                  begin: Alignment.topRight,
-                                  end: Alignment.bottomLeft,
+                                  icon: const Icon(
+                                    Icons.image_outlined,
+                                    color: Colors.white,
+                                    size: 21,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            _DateInfoChip(date: patient.date),
-                            const SizedBox(width: 6),
-                            _AgeInfoChip(age: patient.currentAge),
                           ],
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _InfoChip(
+                            icon: Icons.person_pin_outlined,
+                            label: patient.doctor,
+                            accentColor: const Color(0xFFB7791F),
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFFFF1A8), Color(0xFFE8A317)],
+                              begin: Alignment.topRight,
+                              end: Alignment.bottomLeft,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _DateInfoChip(date: patient.date),
+                        const SizedBox(width: 6),
+                        _AgeInfoChip(age: patient.currentAge),
+                      ],
+                    ),
                   ),
                 ],
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -5228,8 +5260,8 @@ String _workflowStageLabel(String stage) => switch (stage) {
   _ => 'الانتظار',
 };
 
-/// Opened by tapping a patient card: dated operation lines, pictures and notes
-/// that can all be edited and saved.
+/// Opened from the scalpel button on a patient card: dated operation lines,
+/// before/after pictures and notes that can all be edited and saved.
 class _PatientDetailsDialog extends StatefulWidget {
   const _PatientDetailsDialog({
     required this.patient,
@@ -5237,6 +5269,9 @@ class _PatientDetailsDialog extends StatefulWidget {
     required this.formatDate,
     required this.onSave,
     required this.onEditBasics,
+    this.opSuggestions = const [],
+    this.surgeonOptions = const [],
+    this.isAdmin = false,
   });
 
   final _WaitingPatient patient;
@@ -5245,24 +5280,41 @@ class _PatientDetailsDialog extends StatefulWidget {
   final Future<bool> Function(_WaitingPatient updated) onSave;
   final VoidCallback onEditBasics;
 
+  /// Procedures previously entered for any patient.
+  final List<String> opSuggestions;
+
+  /// Surgeons previously entered plus the department's doctors.
+  final List<String> surgeonOptions;
+
+  /// Only admins may remove a surgeon that has already been saved.
+  final bool isAdmin;
+
   @override
   State<_PatientDetailsDialog> createState() => _PatientDetailsDialogState();
 }
 
 class _OpLine {
-  _OpLine(this.date, String text)
-    : controller = TextEditingController(text: text);
+  _OpLine(this.date, String text, [List<String> by = const []])
+    : by = [...by],
+      lockedBy = {...by},
+      controller = TextEditingController(text: text);
 
   String date;
+  final List<String> by;
+
+  /// Surgeons already saved on this line; only admins may remove them.
+  final Set<String> lockedBy;
   final TextEditingController controller;
+  final FocusNode focusNode = FocusNode();
 }
 
 class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
   static const _teal = Color(0xFF087E8B);
   late final List<_OpLine> _lines = [
     for (final entry in widget.patient.opDetails)
-      _OpLine(entry.date, entry.text),
+      _OpLine(entry.date, entry.text, entry.by),
   ];
+  late final Set<String> _surgeons = {...widget.surgeonOptions};
   late final TextEditingController _notes = TextEditingController(
     text: widget.patient.notes,
   );
@@ -5275,6 +5327,7 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
   void dispose() {
     for (final line in _lines) {
       line.controller.dispose();
+      line.focusNode.dispose();
     }
     _notes.dispose();
     super.dispose();
@@ -5298,7 +5351,7 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
     });
   }
 
-  Future<void> _addImages() async {
+  Future<void> _addImages(String phase) async {
     final picked = await pickPhotos(
       context,
       imageQuality: 85,
@@ -5313,6 +5366,7 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
           (file) => _PatientImageAttachment(
             uploadDate: widget.formatDate(DateTime.now()),
             localFile: file,
+            phase: phase,
           ),
         ),
       );
@@ -5354,7 +5408,11 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
       opDetails: [
         for (final line in _lines)
           if (line.controller.text.trim().isNotEmpty)
-            _OpDetailEntry(date: line.date, text: line.controller.text.trim()),
+            _OpDetailEntry(
+              date: line.date,
+              text: line.controller.text.trim(),
+              by: List<String>.from(line.by),
+            ),
       ],
     );
     final saved = await widget.onSave(updated);
@@ -5428,70 +5486,411 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
     );
   }
 
+  Future<void> _pickSurgeon(_OpLine line) async {
+    final names = _surgeons.where((n) => !line.by.contains(n)).toList()..sort();
+    const addNew = '\u0000add';
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text(
+                    'اختر الطبيب الذي أجرى الإجراء',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF16324F),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const CircleAvatar(
+                    radius: 16,
+                    backgroundColor: Color(0xFFE6F4F1),
+                    child: Icon(Icons.add_rounded, color: _teal, size: 20),
+                  ),
+                  title: const Text(
+                    'إضافة اسم جديد',
+                    style: TextStyle(color: _teal, fontWeight: FontWeight.w700),
+                  ),
+                  onTap: () => Navigator.of(context).pop(addNew),
+                ),
+                for (final name in names)
+                  ListTile(
+                    leading: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: const Color(0xFFFFF4D6),
+                      child: Icon(
+                        Icons.person_outline_rounded,
+                        color: const Color(0xFFB7791F),
+                        size: 19,
+                      ),
+                    ),
+                    title: Text(name),
+                    onTap: () => Navigator.of(context).pop(name),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    var name = choice;
+    if (choice == addNew) {
+      final controller = TextEditingController();
+      final entered = await showDialog<String>(
+        context: context,
+        builder: (context) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('اسم الطبيب'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (value) => Navigator.of(context).pop(value),
+              decoration: const InputDecoration(
+                hintText: 'مثال: د. أحمد',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(controller.text),
+                child: const Text('إضافة'),
+              ),
+            ],
+          ),
+        ),
+      );
+      controller.dispose();
+      name = (entered ?? '').trim();
+      if (name.isEmpty || !mounted) return;
+    }
+    setState(() {
+      _changed = true;
+      _surgeons.add(name);
+      if (!line.by.contains(name)) line.by.add(name);
+    });
+  }
+
   Widget _opLineRow(int index) {
     final line = _lines[index];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
+    final hasSurgeon = line.by.isNotEmpty;
+    final canDeleteLine = widget.isAdmin || line.lockedBy.isEmpty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(10, 8, 4, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7FBFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD9E7EB)),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => _pickDate(line.date, (value) => line.date = value),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE6F4F1),
+          Row(
+            children: [
+              InkWell(
                 borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.calendar_month_outlined,
-                    size: 15,
-                    color: _teal,
+                onTap: () => _pickDate(line.date, (value) => line.date = value),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    line.date.isEmpty ? 'تاريخ' : line.date,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: _teal,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE6F4F1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.calendar_month_outlined,
+                        size: 15,
+                        color: _teal,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        line.date.isEmpty ? 'تاريخ' : line.date,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _teal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Spacer(),
+              if (canDeleteLine)
+                IconButton(
+                  tooltip: 'حذف السطر',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    final removed = _lines.removeAt(index);
+                    setState(() => _changed = true);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      removed.controller.dispose();
+                      removed.focusNode.dispose();
+                    });
+                  },
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                )
+              else
+                const Tooltip(
+                  message: 'حذف الإجراء متاح للأدمن فقط',
+                  child: Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Icon(
+                      Icons.lock_outline_rounded,
+                      size: 16,
+                      color: Color(0xFF94A3B8),
                     ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: RawAutocomplete<String>(
+              textEditingController: line.controller,
+              focusNode: line.focusNode,
+              optionsBuilder: (value) {
+                final query = value.text.trim().toLowerCase();
+                return widget.opSuggestions.where((option) {
+                  final lower = option.toLowerCase();
+                  return lower != query &&
+                      (query.isEmpty || lower.contains(query));
+                });
+              },
+              onSelected: (_) => _markChanged(),
+              fieldViewBuilder: (context, controller, focusNode, _) {
+                return ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller,
+                  builder: (context, value, _) {
+                    final isArabic =
+                        value.text.trim().isEmpty ||
+                        _arabicLetterPattern.hasMatch(value.text);
+                    return TextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      textDirection: isArabic
+                          ? TextDirection.rtl
+                          : TextDirection.ltr,
+                      textAlign: isArabic ? TextAlign.right : TextAlign.left,
+                      minLines: 1,
+                      maxLines: 4,
+                      keyboardType: TextInputType.multiline,
+                      onChanged: (_) => _markChanged(),
+                      decoration: InputDecoration(
+                        hintText: 'تفاصيل العملية أو الحدث',
+                        isDense: true,
+                        filled: true,
+                        fillColor: Colors.white,
+                        prefixIcon: const Icon(
+                          Icons.content_paste_search_rounded,
+                          size: 18,
+                          color: _teal,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+              optionsViewBuilder: (context, onSelected, options) {
+                return Align(
+                  alignment: AlignmentDirectional.topStart,
+                  child: Material(
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(12),
+                    clipBehavior: Clip.antiAlias,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxHeight: 200,
+                        maxWidth: 420,
+                      ),
+                      child: ListView(
+                        padding: EdgeInsets.zero,
+                        shrinkWrap: true,
+                        children: [
+                          for (final option in options)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(
+                                Icons.history_rounded,
+                                size: 18,
+                                color: _teal,
+                              ),
+                              title: Text(
+                                option,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onTap: () => onSelected(option),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final name in line.by)
+                Container(
+                  padding: const EdgeInsetsDirectional.fromSTEB(8, 3, 3, 3),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFFFF1A8), Color(0xFFE8A317)],
+                    ),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: const Color(0xFFB7791F)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'by $name',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF5B3A06),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      if (widget.isAdmin || !line.lockedBy.contains(name))
+                        InkWell(
+                          onTap: () => setState(() {
+                            _changed = true;
+                            line.by.remove(name);
+                          }),
+                          child: const Padding(
+                            padding: EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 12,
+                              color: Color(0xFF5B3A06),
+                            ),
+                          ),
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.all(2),
+                          child: Icon(
+                            Icons.lock_outline_rounded,
+                            size: 11,
+                            color: Color(0xFF5B3A06),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => _pickSurgeon(line),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: const Color(0xFFB8C7CE)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.person_add_alt_1_outlined,
+                        size: 12,
+                        color: Color(0xFF64748B),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        hasSurgeon ? '+ by' : 'by',
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _imagesSection(String title, IconData icon, String phase) {
+    return _section(title, icon, [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (var i = 0; i < _images.length; i++)
+            if (_images[i].phase == phase) _imageTile(i),
+          InkWell(
+            onTap: () => _addImages(phase),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 92,
+              height: 92,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _teal),
+                color: const Color(0xFFE6F4F1),
+              ),
+              child: const Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.add_photo_alternate_outlined, color: _teal),
+                  SizedBox(height: 4),
+                  Text(
+                    'إضافة صور',
+                    style: TextStyle(color: _teal, fontSize: 12),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              controller: line.controller,
-              minLines: 1,
-              maxLines: 4,
-              keyboardType: TextInputType.multiline,
-              onChanged: (_) => _markChanged(),
-              decoration: const InputDecoration(
-                hintText: 'تفاصيل العملية أو الحدث',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'حذف السطر',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() {
-              _changed = true;
-              _lines.removeAt(index).controller.dispose();
-            }),
-            icon: const Icon(Icons.close_rounded, size: 18),
-          ),
         ],
       ),
-    );
+    ]);
   }
 
   Widget _imageTile(int index) {
@@ -5664,42 +6063,16 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
                       ),
                     ),
                   ]),
-                  _section('Pictures', Icons.photo_library_outlined, [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (var i = 0; i < _images.length; i++) _imageTile(i),
-                        InkWell(
-                          onTap: _addImages,
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            width: 92,
-                            height: 92,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: _teal),
-                              color: const Color(0xFFE6F4F1),
-                            ),
-                            child: const Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.add_photo_alternate_outlined,
-                                  color: _teal,
-                                ),
-                                SizedBox(height: 4),
-                                Text(
-                                  'إضافة صور',
-                                  style: TextStyle(color: _teal, fontSize: 12),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ]),
+                  _imagesSection(
+                    'صور قبل العملية',
+                    Icons.photo_library_outlined,
+                    _PatientImageAttachment.phaseBefore,
+                  ),
+                  _imagesSection(
+                    'صور بعد العملية',
+                    Icons.photo_library_outlined,
+                    _PatientImageAttachment.phaseAfter,
+                  ),
                   _section('Notes', Icons.note_alt_outlined, [
                     TextField(
                       controller: _notes,
@@ -5871,6 +6244,71 @@ class _GoldenScalpelIconState extends State<_GoldenScalpelIcon> {
       ),
     );
   }
+}
+
+class _ScalpelIcon extends StatelessWidget {
+  const _ScalpelIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      width: 26,
+      height: 26,
+      child: CustomPaint(painter: _ScalpelPainter()),
+    );
+  }
+}
+
+class _ScalpelPainter extends CustomPainter {
+  const _ScalpelPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(-0.785);
+    final unit = size.shortestSide / 26;
+    canvas.scale(unit);
+
+    final handle = RRect.fromRectAndRadius(
+      const Rect.fromLTRB(-12, -2.2, 1, 2.2),
+      const Radius.circular(2.2),
+    );
+    canvas.drawRRect(
+      handle,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFF4B0), Color(0xFFE8A317)],
+        ).createShader(handle.outerRect),
+    );
+
+    final blade = Path()
+      ..moveTo(1, -2)
+      ..lineTo(7, -2)
+      ..quadraticBezierTo(11, -1.5, 12.5, 2.5)
+      ..quadraticBezierTo(6, 2.5, 1, 2)
+      ..close();
+    canvas.drawPath(blade, Paint()..color = const Color(0xFFE2E8F0));
+    canvas.drawPath(
+      blade,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    canvas.drawLine(
+      const Offset(-9, 0),
+      const Offset(-2, 0),
+      Paint()
+        ..color = const Color(0xFFB7791F)
+        ..strokeWidth = 0.9
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _GoldenRingPainter extends CustomPainter {
@@ -6526,33 +6964,48 @@ class _PatientImageAttachment {
     this.path,
     required this.uploadDate,
     this.localFile,
+    this.phase = phaseBefore,
   });
 
   factory _PatientImageAttachment.fromJson(Map<String, dynamic> json) {
     return _PatientImageAttachment(
       path: json['path'] as String,
       uploadDate: (json['upload_date'] ?? '') as String,
+      phase: json['phase'] == phaseAfter ? phaseAfter : phaseBefore,
     );
   }
+
+  static const String phaseBefore = 'before';
+  static const String phaseAfter = 'after';
 
   final String? path;
   final String uploadDate;
   final XFile? localFile;
+
+  /// Whether the picture was taken before or after the operation. Pictures
+  /// saved before this field existed count as "before".
+  final String phase;
 
   _PatientImageAttachment copyWith({
     String? path,
     String? uploadDate,
     XFile? localFile,
     bool clearLocalFile = false,
+    String? phase,
   }) {
     return _PatientImageAttachment(
       path: path ?? this.path,
       uploadDate: uploadDate ?? this.uploadDate,
       localFile: clearLocalFile ? null : localFile ?? this.localFile,
+      phase: phase ?? this.phase,
     );
   }
 
-  Map<String, dynamic> toJson() => {'path': path, 'upload_date': uploadDate};
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    'upload_date': uploadDate,
+    'phase': phase,
+  };
 }
 
 class _WaitingPatient {
@@ -6691,17 +7144,33 @@ class _WaitingPatient {
 
 /// One dated line of a patient's operation / event log.
 class _OpDetailEntry {
-  const _OpDetailEntry({required this.date, required this.text});
+  const _OpDetailEntry({
+    required this.date,
+    required this.text,
+    this.by = const [],
+  });
 
-  factory _OpDetailEntry.fromJson(Map<String, dynamic> json) => _OpDetailEntry(
-    date: (json['date'] ?? '') as String,
-    text: (json['text'] ?? '') as String,
-  );
+  factory _OpDetailEntry.fromJson(Map<String, dynamic> json) {
+    final by = json['by'];
+    return _OpDetailEntry(
+      date: (json['date'] ?? '') as String,
+      text: (json['text'] ?? '') as String,
+      by: by is List
+          ? [
+              for (final name in by)
+                if ('$name'.trim().isNotEmpty) '$name'.trim(),
+            ]
+          : [if (by is String && by.trim().isNotEmpty) by.trim()],
+    );
+  }
 
   final String date;
   final String text;
 
-  Map<String, dynamic> toJson() => {'date': date, 'text': text};
+  /// Surgeons who performed the procedure.
+  final List<String> by;
+
+  Map<String, dynamic> toJson() => {'date': date, 'text': text, 'by': by};
 }
 
 String _ageSinceRegistration({
