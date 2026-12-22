@@ -65,6 +65,28 @@ String _visitTypeLabel(String type) => switch (type) {
   _ => type,
 };
 
+String _visitKindLabel(String kind) => switch (kind) {
+  'examination' => 'كشف',
+  'follow_up' => 'متابعة',
+  'free' => 'مجاني',
+  _ => kind,
+};
+
+/// Builds an Arabic, patient-specific base filename for the report PDF.
+String obgynPatientReportFileName(String patientName, {DateTime? now}) {
+  final name = patientName
+      .trim()
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+      .replaceAll(RegExp(r'\s+'), '_')
+      .replaceAll(RegExp(r'_+'), '_')
+      .replaceAll(RegExp(r'^\.+|\.+$'), '');
+  final date = now ?? DateTime.now();
+  final stamp =
+      '${date.year}${date.month.toString().padLeft(2, '0')}'
+      '${date.day.toString().padLeft(2, '0')}';
+  return 'تقرير_حالة_${name.isEmpty ? 'المريضة' : name}_$stamp';
+}
+
 String _number(double? value) => value == null
     ? '—'
     : value == value.roundToDouble()
@@ -233,7 +255,7 @@ pw.Widget _footer(pw.Context context) => pw.Container(
   alignment: pw.Alignment.center,
   margin: const pw.EdgeInsets.only(top: 8),
   child: pw.Text(
-    'HospMaster · ${context.pageNumber} / ${context.pagesCount}',
+    'هوسب ماستر · الصفحة ${context.pageNumber} من ${context.pagesCount}',
     style: const pw.TextStyle(color: PdfColor.fromInt(_mutedHex), fontSize: 8),
   ),
 );
@@ -263,11 +285,7 @@ Future<Uint8List> buildObgynReportPdf({
       ),
       footer: _footer,
       build: (context) => [
-        _banner(
-          'تقرير حالة مريضة',
-          'Patient medical report · عيادة النساء والتوليد',
-          _date(today),
-        ),
+        _banner('التقرير الطبي للمريضة', 'عيادة النساء والتوليد', _date(today)),
         pw.SizedBox(height: 10),
         _facts([
           ('الاسم', _text(patient.name)),
@@ -278,28 +296,30 @@ Future<Uint8List> buildObgynReportPdf({
           if (patient.address.isNotEmpty) ('العنوان', _text(patient.address)),
           ('فصيلة الدم', _text(patient.bloodGroup)),
           ('تاريخ الملف', _date(patient.createdAt)),
-          ('نوع الزيارة', _text(_visitTypeLabel(patient.visitType))),
+          ('القسم', _text(_visitTypeLabel(patient.visitType))),
+          if (patient.visitKind.isNotEmpty)
+            ('نوع الزيارة', _text(_visitKindLabel(patient.visitKind))),
         ]),
         if (patient.complaint.isNotEmpty) _note('الشكوى', patient.complaint),
         _sectionTitle('التاريخ التوليدي'),
         _facts([
           (
-            'G / P / A',
-            'G${patient.gravida} P${patient.para} A${patient.abortions}',
+            'ملخص الحمل والولادة',
+            'مرات الحمل: ${patient.gravida}، الولادات: ${patient.para}، الإجهاضات: ${patient.abortions}',
           ),
           ('حالة الحمل', patient.pregnant ? 'حامل' : 'غير حامل'),
-          if (patient.lmp != null) ('آخر دورة LMP', _date(patient.lmp!)),
+          if (patient.lmp != null) ('آخر دورة شهرية', _date(patient.lmp!)),
           if (patient.edd != null && patient.pregnant)
-            ('موعد الولادة EDD', _date(patient.edd!)),
+            ('موعد الولادة المتوقع', _date(patient.edd!)),
           if (age != null) ('عمر الحمل', '${age.$1} أسبوع و ${age.$2} يوم'),
         ]),
         _sectionTitle('العلامات الحيوية'),
         _facts([
-          ('ضغط الدم', _text(patient.bp)),
+          ('ضغط الدم (ملم زئبق)', _text(patient.bp)),
           ('الوزن (كجم)', _text(patient.weight)),
           if (patient.height.isNotEmpty) ('الطول (سم)', patient.height),
           if (patient.bmi case final bmi?)
-            ('BMI (الوزن الحالي)', bmi.toStringAsFixed(1)),
+            ('مؤشر كتلة الجسم', bmi.toStringAsFixed(1)),
           ('الهيموجلوبين', _text(patient.hemoglobin)),
         ]),
         if (patient.history.isNotEmpty ||
@@ -323,9 +343,9 @@ Future<Uint8List> buildObgynReportPdf({
               'التاريخ',
               'النوع',
               'الأسبوع',
-              'الضغط',
-              'الوزن',
-              'Hb',
+              'ضغط الدم',
+              'الوزن (كجم)',
+              'الهيموجلوبين',
               'النبض',
               'ملاحظات',
             ],
@@ -359,14 +379,14 @@ Future<Uint8List> buildObgynReportPdf({
             const [
               'التاريخ',
               'الأسبوع',
-              'BPD',
-              'HC',
-              'AC',
-              'FL',
-              'EFW',
-              'AFI',
-              'ارتفاع الرحم',
-              'FHR',
+              'قطر الرأس (مم)',
+              'محيط الرأس (مم)',
+              'محيط البطن (مم)',
+              'طول عظمة الفخذ (مم)',
+              'وزن الجنين التقديري (جم)',
+              'مؤشر السائل الأمنيوسي (سم)',
+              'ارتفاع قاع الرحم (سم)',
+              'نبض الجنين (نبضة/دقيقة)',
               'النتائج',
             ],
             [

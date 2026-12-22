@@ -25,6 +25,8 @@ class ClinicPatient {
     this.bloodGroup = '',
     this.fatherBloodGroup = '',
     this.visitType = '',
+    this.visitKind = 'examination',
+    this.queueNumber,
     this.complaint = '',
     this.gravida = 0,
     this.para = 0,
@@ -54,6 +56,8 @@ class ClinicPatient {
   final String bloodGroup;
   final String fatherBloodGroup;
   final String visitType;
+  final String visitKind;
+  final int? queueNumber;
   final String complaint;
   final int gravida;
   final int para;
@@ -74,6 +78,13 @@ class ClinicPatient {
 
   /// Intake-only extras (first visit, scan, photos); never serialized.
   final ObgynIntake? intake;
+
+  String get visitKindLabel => switch (visitKind) {
+    'examination' => 'كشف · Examination',
+    'follow_up' => 'متابعة · Follow-up',
+    'free' => 'مجاني · Free',
+    _ => visitKind,
+  };
 
   DateTime? get edd => lmp?.add(const Duration(days: 280));
   String get whatsappNumber => whatsapp ?? phone;
@@ -98,6 +109,8 @@ class ClinicPatient {
     bloodGroup: bloodGroup,
     fatherBloodGroup: fatherBloodGroup,
     visitType: visitType,
+    visitKind: visitKind,
+    queueNumber: queueNumber,
     complaint: complaint,
     gravida: gravida,
     para: para,
@@ -132,6 +145,8 @@ class ClinicPatient {
       bloodGroup: json['blood_group'] as String? ?? '',
       fatherBloodGroup: json['father_blood_group'] as String? ?? '',
       visitType: json['visit_type'] as String? ?? '',
+      visitKind: json['visit_kind'] as String? ?? '',
+      queueNumber: (json['queue_number'] as num?)?.toInt(),
       complaint: json['complaint'] as String? ?? '',
       gravida: (json['gravida'] as num?)?.toInt() ?? 0,
       para: (json['para'] as num?)?.toInt() ?? 0,
@@ -165,6 +180,8 @@ class ClinicPatient {
     // Sent only when filled so older installations can still save records.
     if (fatherBloodGroup.isNotEmpty) 'father_blood_group': fatherBloodGroup,
     'visit_type': visitType,
+    if (visitKind.isNotEmpty) 'visit_kind': visitKind,
+    if (queueNumber != null) 'queue_number': queueNumber,
     'complaint': complaint,
     'gravida': gravida,
     'para': para,
@@ -194,6 +211,21 @@ class ClinicPatient {
     if (days < 0) return null;
     return (days ~/ 7, days % 7);
   }
+}
+
+int nextObgynQueueNumber(Iterable<ClinicPatient> patients, {DateTime? now}) {
+  final today = now ?? DateTime.now();
+  var maximum = 0;
+  for (final patient in patients) {
+    final date = patient.createdAt;
+    if (date.year == today.year &&
+        date.month == today.month &&
+        date.day == today.day &&
+        (patient.queueNumber ?? 0) > maximum) {
+      maximum = patient.queueNumber!;
+    }
+  }
+  return maximum + 1;
 }
 
 class _AddObgynComplaintDialog extends StatefulWidget {
@@ -267,10 +299,12 @@ class ObgynPatientFormPage extends StatefulWidget {
     super.key,
     this.isArabic = true,
     this.isGuest = false,
+    this.initialQueueNumber = 1,
   });
 
   final bool isArabic;
   final bool isGuest;
+  final int initialQueueNumber;
 
   /// Complaint presets per visit type, shared with the follow-up visit sheet.
   static const complaintsByVisit =
@@ -306,6 +340,12 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     (Icons.female_rounded, 'كشف نساء', 'Gynecology'),
     (Icons.baby_changing_station_outlined, 'ما بعد الولادة', 'Postnatal'),
     (Icons.favorite_border_rounded, 'تأخر إنجاب', 'Fertility'),
+  ];
+
+  static const _visitKinds = <(String, String, String)>[
+    ('examination', 'كشف', 'Examination'),
+    ('follow_up', 'متابعة', 'Follow-up'),
+    ('free', 'مجاني', 'Free'),
   ];
 
   static const _manualComplaintValue = '__manual_complaint__';
@@ -402,8 +442,14 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     ('قيصرية سابقة', 'Previous C-section'),
     ('منظار بطني', 'Laparoscopy'),
     ('استئصال ورم ليفي', 'Myomectomy'),
+    ('استئصال كيس المبيض', 'Ovarian cystectomy'),
     ('استئصال الرحم', 'Hysterectomy'),
     ('استئصال المبيض', 'Oophorectomy'),
+    ('استئصال قناة فالوب', 'Salpingectomy'),
+    ('ربط قناتي فالوب', 'Tubal ligation'),
+    ('تنظيف الرحم', 'Dilation and curettage'),
+    ('عملية حمل خارج الرحم', 'Ectopic pregnancy surgery'),
+    ('منظار رحمي', 'Hysteroscopy'),
   ];
 
   final _formKey = GlobalKey<FormState>();
@@ -413,11 +459,11 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   final _whatsapp = TextEditingController();
   final _address = TextEditingController();
   final _complaint = TextEditingController();
+  final _queueNumber = TextEditingController();
   final _systolic = TextEditingController();
   final _diastolic = TextEditingController();
   final _complaintDetails = ComplaintDetailsController();
   final _drugFocus = FocusNode();
-  final _operativeFocus = FocusNode();
   final _weight = TextEditingController();
   final _height = TextEditingController();
   final _hemoglobin = TextEditingController();
@@ -446,6 +492,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   String _bloodGroup = '';
   String _fatherBloodGroup = '';
   int _visit = 0;
+  String _visitKind = _visitKinds.first.$1;
   int _gravida = 0;
   int _para = 0;
   int _abortions = 0;
@@ -472,6 +519,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   @override
   void initState() {
     super.initState();
+    _queueNumber.text = widget.initialQueueNumber.toString();
     _loadOptions();
   }
 
@@ -502,6 +550,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       _whatsapp,
       _address,
       _complaint,
+      _queueNumber,
       _systolic,
       _diastolic,
       _weight,
@@ -525,7 +574,6 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     }
     _complaintDetails.dispose();
     _drugFocus.dispose();
-    _operativeFocus.dispose();
     super.dispose();
   }
 
@@ -538,6 +586,8 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     bloodGroup: _bloodGroup,
     fatherBloodGroup: _fatherBloodGroup,
     visitType: _visitTypes[_visit].$3,
+    visitKind: _visitKind,
+    queueNumber: int.parse(_queueNumber.text),
     complaint: _complaintValue,
     gravida: _gravida,
     para: _para,
@@ -752,6 +802,13 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
         }
       }
     }
+    final queueNumber = int.tryParse(_queueNumber.text.trim());
+    if (queueNumber == null || queueNumber < 1) {
+      _showError(
+        tr('أدخل رقم دور صحيحًا أكبر من صفر', 'Enter a positive queue number'),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       _showError(tr('أدخل اسم المريضة', 'Enter patient name'));
       return;
@@ -773,21 +830,23 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
 
   static final _itemSeparator = RegExp(r'[,،;\n]');
 
+  List<String> get _selectedOperativeItems => _operativeHistory.text
+      .split(_itemSeparator)
+      .map((item) => item.trim())
+      .where((item) => item.isNotEmpty)
+      .toList();
+
   Future<void> _rememberItems() async {
     await Future.wait([
-      for (final (field, text) in [
-        (_drugField, _drugHistory.text),
-        (_operativeField, _operativeHistory.text),
-      ])
-        for (final part in text.split(_itemSeparator))
-          if (part.trim().isNotEmpty)
-            CustomFieldOptions.instance.add(
-              _optionService,
-              field,
-              part.trim(),
-              reportErrors: true,
-              guest: widget.isGuest,
-            ),
+      for (final part in _drugHistory.text.split(_itemSeparator))
+        if (part.trim().isNotEmpty)
+          CustomFieldOptions.instance.add(
+            _optionService,
+            _drugField,
+            part.trim(),
+            reportErrors: true,
+            guest: widget.isGuest,
+          ),
     ]);
   }
 
@@ -814,6 +873,14 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     }
     _operativeHistory.text = items.join('، ');
     setState(() => _operativePickerVersion++);
+  }
+
+  void _removeOperation(String value) {
+    final items = _selectedOperativeItems
+        .where((item) => item.toLowerCase() != value.toLowerCase())
+        .toList();
+    _operativeHistory.text = items.join('، ');
+    setState(() {});
   }
 
   Future<void> _addOperativeItem() async {
@@ -1103,6 +1170,57 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                       ],
                     ),
                     _section(
+                      Icons.confirmation_number_outlined,
+                      tr('بيانات الزيارة والدور', 'Visit type and queue'),
+                      [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                key: const ValueKey('obgyn-visit-kind'),
+                                initialValue: _visitKind,
+                                isExpanded: true,
+                                decoration: _decoration(
+                                  tr('نوع الزيارة', 'Visit type'),
+                                  Icons.medical_services_outlined,
+                                ),
+                                items: [
+                                  for (final (value, ar, en) in _visitKinds)
+                                    DropdownMenuItem(
+                                      value: value,
+                                      child: Text(
+                                        tr(ar, en),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setState(() => _visitKind = value);
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextFormField(
+                                key: const ValueKey('obgyn-queue-number'),
+                                controller: _queueNumber,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
+                                decoration: _decoration(
+                                  tr('رقم الدور', 'Queue number'),
+                                  Icons.format_list_numbered_rounded,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    _section(
                       Icons.event_note_outlined,
                       tr('سبب الزيارة', 'Reason for visit'),
                       [
@@ -1384,13 +1502,20 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                           Icons.medication_outlined,
                         ),
                         _operativePicker(),
-                        _suggestField(
-                          _operativeHistory,
-                          _operativeFocus,
-                          _operativeField,
-                          tr('التاريخ الجراحي', 'Operative history'),
-                          Icons.medical_services_outlined,
-                        ),
+                        if (_selectedOperativeItems.isNotEmpty)
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final operation in _selectedOperativeItems)
+                                InputChip(
+                                  label: Text(operation),
+                                  onDeleted: _saving
+                                      ? null
+                                      : () => _removeOperation(operation),
+                                ),
+                            ],
+                          ),
                         _field(
                           _notes,
                           tr('ملاحظات إضافية', 'Additional notes'),
@@ -1400,11 +1525,14 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                       ],
                     ),
                     _section(
-                      Icons.photo_library_outlined,
-                      tr('الصور', 'Photos'),
+                      Icons.medical_information_outlined,
+                      tr('صور الفحوصات الطبية', 'Medical examination images'),
                       [
                         _attachButton(
-                          tr('إرفاق صور للملف', 'Attach photos to the file'),
+                          tr(
+                            'إرفاق صور الفحوصات الطبية',
+                            'Attach medical examination images',
+                          ),
                           _photos,
                           forScan: false,
                         ),
@@ -1889,45 +2017,73 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
           ),
         )
         .toList();
-    return DropdownButtonFormField<String>(
-      key: ValueKey('obgyn-operative-picker-$_operativePickerVersion'),
-      initialValue: null,
-      isExpanded: true,
-      decoration: _decoration(
-        tr('اختيار من التاريخ الجراحي', 'Choose surgical history'),
-        Icons.medical_services_outlined,
-      ),
-      items: [
-        for (var index = 0; index < _operativeItems.length; index++)
-          DropdownMenuItem(
-            value: 'preset:$index',
-            child: Text(
-              tr(_operativeItems[index].$1, _operativeItems[index].$2),
+    return Row(
+      children: [
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            key: ValueKey('obgyn-operative-picker-$_operativePickerVersion'),
+            initialValue: null,
+            isExpanded: true,
+            decoration: _decoration(
+              tr('اختيار عملية جراحية', 'Select a surgery'),
+              Icons.medical_services_outlined,
+            ),
+            items: [
+              for (var index = 0; index < _operativeItems.length; index++)
+                DropdownMenuItem(
+                  value: 'preset:$index',
+                  child: Text(
+                    tr(_operativeItems[index].$1, _operativeItems[index].$2),
+                  ),
+                ),
+              for (var index = 0; index < options.length; index++)
+                DropdownMenuItem(
+                  value: 'custom:$index',
+                  child: Text(options[index]),
+                ),
+            ],
+            onChanged: _saving
+                ? null
+                : (value) {
+                    if (value != null && value.startsWith('preset:')) {
+                      final index = int.parse(
+                        value.substring('preset:'.length),
+                      );
+                      _appendOperation(
+                        tr(
+                          _operativeItems[index].$1,
+                          _operativeItems[index].$2,
+                        ),
+                      );
+                    } else if (value != null && value.startsWith('custom:')) {
+                      final index = int.parse(
+                        value.substring('custom:'.length),
+                      );
+                      _appendOperation(options[index]);
+                    }
+                  },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Tooltip(
+          message: tr('إضافة عملية جراحية', 'Add a surgery'),
+          child: InkWell(
+            key: const ValueKey('obgyn-operative-add'),
+            onTap: _saving ? null : _addOperativeItem,
+            customBorder: const CircleBorder(),
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: _rose.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+                border: Border.all(color: _rose.withValues(alpha: 0.5)),
+              ),
+              child: const Icon(Icons.add_rounded, color: _rose, size: 22),
             ),
           ),
-        for (var index = 0; index < options.length; index++)
-          DropdownMenuItem(value: 'custom:$index', child: Text(options[index])),
-        DropdownMenuItem(
-          value: 'add',
-          child: Text(tr('إضافة عملية جراحية', 'Add an operation')),
         ),
       ],
-      onChanged: _saving
-          ? null
-          : (value) {
-              if (value == 'add') {
-                setState(() => _operativePickerVersion++);
-                _addOperativeItem();
-              } else if (value != null && value.startsWith('preset:')) {
-                final index = int.parse(value.substring('preset:'.length));
-                _appendOperation(
-                  tr(_operativeItems[index].$1, _operativeItems[index].$2),
-                );
-              } else if (value != null && value.startsWith('custom:')) {
-                final index = int.parse(value.substring('custom:'.length));
-                _appendOperation(options[index]);
-              }
-            },
     );
   }
 

@@ -185,6 +185,10 @@ class ObgynPatientSummaryCard extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
+        if (patient.queueNumber != null)
+          _tag('الدور ${patient.queueNumber}', Icons.format_list_numbered),
+        if (patient.visitKind.isNotEmpty)
+          _tag(patient.visitKindLabel, Icons.medical_services),
         _tag(status.$1, null),
         if (patient.fatherBloodGroup.trim().isNotEmpty) _rhPredictionTag(),
         if (age != null) _tag('${age.$1}w ${age.$2}d', Icons.timelapse_rounded),

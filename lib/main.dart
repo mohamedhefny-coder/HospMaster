@@ -1618,7 +1618,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
 
     final patient = await navigator.push<ClinicPatient>(
       MaterialPageRoute(
-        builder: (_) => ObgynPatientFormPage(isGuest: widget.isGuest),
+        builder: (_) => ObgynPatientFormPage(
+          isGuest: widget.isGuest,
+          initialQueueNumber: nextObgynQueueNumber(_clinicPatients),
+        ),
       ),
     );
     if (patient == null || !mounted) return;
@@ -1918,7 +1921,11 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     final accent = obgyn ? _obgynRose : _pediatricSky;
     final Widget addButton = IconButton(
       tooltip: 'Add patient',
-      onPressed: obgyn && _isSavingObgynPatient
+      onPressed:
+          obgyn &&
+              (_isSavingObgynPatient ||
+                  _isLoadingObgynPatients ||
+                  _obgynPatientsError != null)
           ? null
           : () => _showAddClinicPatient(kind),
       style: IconButton.styleFrom(
@@ -3947,7 +3954,23 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       };
     }
     final patients = filtered.toList()
-      ..sort((first, second) => second.createdAt.compareTo(first.createdAt));
+      ..sort((first, second) {
+        if (_obgynMainTab == ObgynMainTab.visits &&
+            _obgynDateFilter == ObgynDateFilter.today) {
+          final firstQueue = first.queueNumber;
+          final secondQueue = second.queueNumber;
+          if (firstQueue != null && secondQueue != null) {
+            final queueOrder = firstQueue.compareTo(secondQueue);
+            if (queueOrder != 0) return queueOrder;
+          } else if (firstQueue != null) {
+            return -1;
+          } else if (secondQueue != null) {
+            return 1;
+          }
+          return first.createdAt.compareTo(second.createdAt);
+        }
+        return second.createdAt.compareTo(first.createdAt);
+      });
     final query = _obgynPatientSearch.trim().toLowerCase();
     if (query.isEmpty) return patients;
     return patients

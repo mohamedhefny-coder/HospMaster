@@ -1013,7 +1013,9 @@ void main() {
     expect(find.text('+201012345678'), findsNothing);
     expect(find.byTooltip('Call patient'), findsOneWidget);
     expect(find.byTooltip('WhatsApp'), findsOneWidget);
-    await tester.ensureVisible(find.text('الصور · Photos'));
+    await tester.ensureVisible(
+      find.text('صور الفحوصات الطبية · Medical examination images'),
+    );
     expect(find.text('إضافة'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

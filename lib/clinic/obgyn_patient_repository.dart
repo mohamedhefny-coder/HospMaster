@@ -350,12 +350,21 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
     Uint8List bytes,
     String fileName,
   ) async {
-    final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final safeName = fileName
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+        .replaceAll(RegExp(r'\s+'), '_')
+        .replaceAll(RegExp(r'_+'), '_')
+        .replaceAll(RegExp(r'^\.+|\.+$'), '');
+    final uniqueSuffix = DateTime.now().microsecondsSinceEpoch;
+    final extensionIndex = safeName.lastIndexOf('.');
+    final uniqueName = extensionIndex > 0
+        ? '${safeName.substring(0, extensionIndex)}_$uniqueSuffix'
+              '${safeName.substring(extensionIndex)}'
+        : '${safeName}_$uniqueSuffix';
     final workspaceId = await ServiceAccessRepository(
       _client,
     ).currentWorkspaceId('obgyn_clinic');
-    final path =
-        'workspaces/$workspaceId/documents/$patientId/${DateTime.now().microsecondsSinceEpoch}_$safeName';
+    final path = 'workspaces/$workspaceId/documents/$patientId/$uniqueName';
     return OfflineSyncStore.instance.uploadFile(
       client: _client,
       service: 'obgyn_clinic',
@@ -379,6 +388,11 @@ String describeObgynPatientStorageError(Object error) {
       message.contains('column')) {
     return 'حقلا واتساب والطول غير جاهزين. شغّل ملف '
         'supabase/migrations/20261221_obgyn_contact_height.sql في Supabase ثم أعد المحاولة.';
+  }
+  if ((message.contains('visit_kind') || message.contains('queue_number')) &&
+      message.contains('column')) {
+    return 'حقلا نوع الزيارة ورقم الدور غير جاهزين. شغّل ملف '
+        'supabase/migrations/20261224_obgyn_visit_type_queue.sql في Supabase ثم أعد المحاولة.';
   }
   if (message.contains('father_blood_group') && message.contains('column')) {
     return 'حقل فصيلة دم الأب غير جاهز. شغّل ملف '

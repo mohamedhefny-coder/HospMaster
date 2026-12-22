@@ -58,11 +58,11 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
     await showObgynDocumentActions(
       context,
       title: 'تقرير حالة المريضة',
-      fileName: 'patient_report_${_fileStamp()}',
+      fileName: obgynPatientReportFileName(patient.name),
       patient: patient,
       repository: repository,
       whatsAppMessage:
-          'مرحبًا ${patient.name}، هذا تقرير حالتك من عيادة النساء والتوليد:',
+          'مرحبًا ${patient.name}، أرسلنا لك تقريرك الطبي باللغة العربية بصيغة PDF من عيادة النساء والتوليد. افتحي الرابط لتنزيل الملف:',
       build: () async {
         final hasRecords = repository != null && id != null;
         return buildObgynReportPdf(
@@ -622,6 +622,20 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _tileGrid([
+            if (patient.visitKind.isNotEmpty)
+              (
+                'نوع الزيارة · Visit type',
+                patient.visitKindLabel,
+                Icons.medical_services_outlined,
+                _rose,
+              ),
+            if (patient.queueNumber != null)
+              (
+                'رقم الدور · Queue number',
+                '${patient.queueNumber}',
+                Icons.format_list_numbered_rounded,
+                _blue,
+              ),
             (
               'سبب الزيارة · Reason',
               patient.visitType,
@@ -732,11 +746,11 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
     final canEdit = repository != null && patient.id != null;
     final images = patient.images;
     return _section(
-      'الصور · Photos',
-      Icons.photo_library_rounded,
+      'صور الفحوصات الطبية · Medical examination images',
+      Icons.medical_information_outlined,
       _blue,
       repository == null && images.isEmpty
-          ? const _Empty('لا توجد صور')
+          ? const _Empty('لا توجد صور فحوصات طبية')
           : Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -745,7 +759,7 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
                   _photoTile(path, index, canEdit),
                 if (canEdit) _addPhotoTile(),
                 if (repository != null && patient.id == null && images.isEmpty)
-                  const _Empty('إضافة الصور متاحة بعد حفظ الملف'),
+                  const _Empty('إضافة صور الفحوصات متاحة بعد حفظ الملف'),
               ],
             ),
     );

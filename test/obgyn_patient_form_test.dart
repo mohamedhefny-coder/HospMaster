@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/obgyn_followup_forms.dart';
+import 'package:hospmaster/clinic/obgyn_documents.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_profile_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_summary_card.dart';
@@ -10,6 +11,29 @@ import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
 import 'package:hospmaster/surgery/custom_field_options.dart';
 
 void main() {
+  test('OB/GYN report filename includes the patient name in Arabic', () {
+    expect(
+      obgynPatientReportFileName(
+        'سارة أحمد / يوسف',
+        now: DateTime(2026, 12, 22),
+      ),
+      'تقرير_حالة_سارة_أحمد_يوسف_20261222',
+    );
+  });
+
+  test('OB/GYN Arabic report generates a PDF', () async {
+    final bytes = await buildObgynReportPdf(
+      patient: ClinicPatient(
+        name: 'سارة أحمد',
+        visitType: 'Gynecology',
+        visitKind: 'examination',
+      ),
+      now: DateTime(2026, 12, 22),
+    );
+
+    expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+  });
+
   test('OB/GYN patient data round-trips through Supabase columns', () {
     final patient = ClinicPatient(
       name: 'Salma Ahmed',
@@ -19,6 +43,8 @@ void main() {
       bloodGroup: 'A+',
       fatherBloodGroup: 'O-',
       visitType: 'Antenatal',
+      visitKind: 'follow_up',
+      queueNumber: 4,
       complaint: 'Routine antenatal follow-up',
       gravida: 2,
       para: 1,
@@ -49,6 +75,10 @@ void main() {
     expect(restored.withImages(['photo']).height, '160');
     expect(restored.fatherBloodGroup, 'O-');
     expect(restored.visitType, patient.visitType);
+    expect(restored.visitKind, 'follow_up');
+    expect(restored.queueNumber, 4);
+    expect(restored.toJson()['visit_kind'], 'follow_up');
+    expect(restored.toJson()['queue_number'], 4);
     expect(restored.complaint, patient.complaint);
     expect(restored.gravida, 2);
     expect(restored.lmp, DateTime(2026, 10, 1));
@@ -56,6 +86,29 @@ void main() {
     expect(restored.drugHistory, patient.drugHistory);
     expect(restored.operativeHistory, patient.operativeHistory);
     expect(restored.notes, patient.notes);
+  });
+
+  test('next queue number uses the highest number from today only', () {
+    final today = DateTime(2026, 12, 22, 10);
+    final patients = [
+      ClinicPatient(
+        name: 'Yesterday',
+        createdAt: today.subtract(const Duration(days: 1)),
+        queueNumber: 30,
+      ),
+      ClinicPatient(
+        name: 'First today',
+        createdAt: DateTime(2026, 12, 22, 8),
+        queueNumber: 2,
+      ),
+      ClinicPatient(
+        name: 'Second today',
+        createdAt: DateTime(2026, 12, 22, 9),
+        queueNumber: 5,
+      ),
+    ];
+
+    expect(nextObgynQueueNumber(patients, now: today), 6);
   });
 
   test('legacy patients retain contact and recorded pregnancy data', () {
@@ -93,6 +146,15 @@ void main() {
     );
   });
 
+  test('missing visit queue migration is reported explicitly', () {
+    expect(
+      describeObgynPatientStorageError(
+        "Could not find the 'queue_number' column",
+      ),
+      contains('20261224_obgyn_visit_type_queue.sql'),
+    );
+  });
+
   testWidgets('summary and profile use the dedicated WhatsApp number', (
     tester,
   ) async {
@@ -117,12 +179,37 @@ void main() {
       MaterialApp(home: ObgynPatientProfilePage(patient: patient)),
     );
     await tester.pumpAndSettle();
+    expect(
+      find.text('صور الفحوصات الطبية · Medical examination images'),
+      findsOneWidget,
+    );
     contact = tester.widget<ClinicContactButtons>(
       find.byType(ClinicContactButtons),
     );
     expect(contact.whatsApp, '01100000000');
     expect(find.text('160 cm'), findsOneWidget);
     expect(find.text('25.0'), findsOneWidget);
+  });
+
+  testWidgets('patient card displays visit kind and queue number', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ObgynPatientSummaryCard(
+            patient: ClinicPatient(
+              name: 'Salma Ahmed',
+              visitKind: 'follow_up',
+              queueNumber: 6,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('الدور 6'), findsOneWidget);
+    expect(find.text('متابعة · Follow-up'), findsOneWidget);
   });
 
   test('Rh injection estimate uses both parents Rh factors', () {
@@ -288,7 +375,7 @@ void main() {
   testWidgets(
     'pregnancy reveals the antenatal card and fills the first visit',
     (tester) async {
-      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.physicalSize = const Size(900, 2000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       ClinicPatient? result;
@@ -436,7 +523,7 @@ void main() {
   testWidgets(
     'surgical operations can be added and selected for later patients',
     (tester) async {
-      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       ClinicPatient? result;
@@ -448,7 +535,7 @@ void main() {
                 onPressed: () async {
                   result = await Navigator.of(context).push<ClinicPatient>(
                     MaterialPageRoute(
-                      builder: (_) => const ObgynPatientFormPage(),
+                      builder: (_) => const ObgynPatientFormPage(isGuest: true),
                     ),
                   );
                 },
@@ -465,14 +552,18 @@ void main() {
         'Dina',
       );
       final picker = find.byKey(const ValueKey('obgyn-operative-picker-0'));
-      await tester.scrollUntilVisible(
-        picker,
-        400,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.drag(find.byType(ListView).first, const Offset(0, -1000));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(picker);
       await tester.tap(picker);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('إضافة عملية جراحية').last);
+      expect(find.text('استئصال كيس المبيض'), findsOneWidget);
+      await tester.tap(find.text('استئصال كيس المبيض'));
+      await tester.pumpAndSettle();
+
+      final addOperation = find.byKey(const ValueKey('obgyn-operative-add'));
+      await tester.ensureVisible(addOperation);
+      await tester.tap(addOperation);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'اسم العملية'),
@@ -480,20 +571,17 @@ void main() {
       );
       await tester.tap(find.text('إضافة').last);
       await tester.pumpAndSettle();
-      expect(find.text('Example surgery'), findsOneWidget);
       await tester.ensureVisible(find.text('حفظ ملف المريضة'));
       await tester.tap(find.text('حفظ ملف المريضة'));
       await tester.pumpAndSettle();
-      expect(result?.operativeHistory, 'Example surgery');
+      expect(result?.operativeHistory, 'استئصال كيس المبيض، Example surgery');
 
       await tester.tap(find.text('Open form'));
       await tester.pumpAndSettle();
       final newPicker = find.byKey(const ValueKey('obgyn-operative-picker-0'));
-      await tester.scrollUntilVisible(
-        newPicker,
-        400,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.drag(find.byType(ListView).first, const Offset(0, -1000));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(newPicker);
       await tester.tap(newPicker);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Example surgery').last);
@@ -728,5 +816,57 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('complaint-1-none')));
     await tester.pumpAndSettle();
     expect(find.text('Chronic pelvic pain'), findsOneWidget);
+  });
+
+  testWidgets('patient form saves visit kind and editable queue number', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    ClinicPatient? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () async {
+                result = await Navigator.of(context).push<ClinicPatient>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        const ObgynPatientFormPage(initialQueueNumber: 8),
+                  ),
+                );
+              },
+              child: const Text('Open form'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open form'));
+    await tester.pumpAndSettle();
+    final queueField = find.byKey(const ValueKey('obgyn-queue-number'));
+    expect(tester.widget<TextFormField>(queueField).controller!.text, '8');
+    final visitKind = find.byKey(const ValueKey('obgyn-visit-kind'));
+    expect(
+      tester.widget<DropdownButtonFormField<String>>(visitKind).initialValue,
+      'examination',
+    );
+
+    await tester.enterText(queueField, '17');
+    tester.testTextInput.hide();
+    await tester.pumpAndSettle();
+
+    final nameField = find.widgetWithText(TextFormField, 'الاسم *');
+    await tester.ensureVisible(nameField);
+    await tester.enterText(nameField, 'Salma Ahmed');
+    await tester.ensureVisible(find.text('حفظ ملف المريضة'));
+    await tester.tap(find.text('حفظ ملف المريضة'));
+    await tester.pumpAndSettle();
+
+    expect(result?.visitKind, 'examination');
+    expect(result?.queueNumber, 17);
   });
 }
