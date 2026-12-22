@@ -2,6 +2,50 @@ import 'package:image_picker/image_picker.dart';
 
 import 'obgyn_patient_form_page.dart';
 
+String obgynVisitTypeLabel(String visitType) => switch (visitType) {
+  'Antenatal' => 'متابعة حمل',
+  'Gynecology' => 'كشف نساء',
+  'Postnatal' => 'ما بعد الولادة',
+  'Fertility' => 'تأخر الإنجاب',
+  _ => visitType.isEmpty ? 'زيارة نسائية' : visitType,
+};
+
+class ObgynComplaintSummary {
+  const ObgynComplaintSummary({required this.complaint, required this.details});
+
+  final String complaint;
+  final Map<String, String> details;
+
+  factory ObgynComplaintSummary.parse(String value) {
+    final sections = value.split('|');
+    final complaint = sections.first.trim();
+    final details = <String, String>{};
+
+    for (final section in sections.skip(1)) {
+      for (final item in section.split('·')) {
+        final separator = item.indexOf(':');
+        if (separator <= 0) continue;
+
+        final rawLabel = item.substring(0, separator).trim();
+        final detailValue = item.substring(separator + 1).trim();
+        if (rawLabel.isEmpty || detailValue.isEmpty) continue;
+        final label = switch (rawLabel.toLowerCase()) {
+          'onset' => 'البداية',
+          'course' => 'المسار',
+          'duration' => 'المدة',
+          _ => rawLabel,
+        };
+        details[label] = detailValue;
+      }
+    }
+
+    return ObgynComplaintSummary(
+      complaint: complaint,
+      details: Map.unmodifiable(details),
+    );
+  }
+}
+
 /// Extra data captured by the intake form, saved once the file exists.
 class ObgynIntake {
   const ObgynIntake({

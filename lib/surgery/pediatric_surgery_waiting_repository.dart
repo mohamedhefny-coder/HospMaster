@@ -9,6 +9,24 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 String _normalizeDoctor(String doctor) =>
     doctor.replaceFirst(RegExp(r'^د\.\s*'), 'د. ');
 
+bool hasDuplicateWaitingListPhone(
+  String phone,
+  Iterable<String> existingPhones,
+) {
+  Set<String> digits(String value) => value
+      .split(RegExp(r'[,;\n]+'))
+      .map((number) => number.replaceAll(RegExp(r'[^0-9]'), ''))
+      .where((number) => number.isNotEmpty)
+      .toSet();
+
+  final numbers = digits(phone);
+  if (numbers.isEmpty) return false;
+  return existingPhones.any((existingPhone) {
+    final existingNumbers = digits(existingPhone);
+    return numbers.any(existingNumbers.contains);
+  });
+}
+
 class PediatricSurgeryWaitingPatient {
   const PediatricSurgeryWaitingPatient({
     this.id,

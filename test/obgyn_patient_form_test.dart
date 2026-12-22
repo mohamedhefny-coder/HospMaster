@@ -146,6 +146,15 @@ void main() {
     );
   });
 
+  test('missing address migration is reported explicitly', () {
+    expect(
+      describeObgynPatientStorageError(
+        "PGRST204 Could not find the 'address' column in the schema cache",
+      ),
+      contains('20261202_obgyn_patient_address.sql'),
+    );
+  });
+
   test('missing visit queue migration is reported explicitly', () {
     expect(
       describeObgynPatientStorageError(
@@ -200,6 +209,7 @@ void main() {
           body: ObgynPatientSummaryCard(
             patient: ClinicPatient(
               name: 'Salma Ahmed',
+              visitType: 'Antenatal',
               visitKind: 'follow_up',
               queueNumber: 6,
             ),
@@ -210,6 +220,52 @@ void main() {
 
     expect(find.text('الدور 6'), findsOneWidget);
     expect(find.text('متابعة · Follow-up'), findsOneWidget);
+    expect(find.text('الفئة: متابعة حمل'), findsOneWidget);
+  });
+
+  test('complaint summary separates the main complaint and details', () {
+    final summary = ObgynComplaintSummary.parse(
+      'نزيف | Onset: تدريجية · Course: متزايدة ↑ · Duration: 3 أيام',
+    );
+
+    expect(summary.complaint, 'نزيف');
+    expect(summary.details, {
+      'البداية': 'تدريجية',
+      'المسار': 'متزايدة ↑',
+      'المدة': '3 أيام',
+    });
+  });
+
+  testWidgets('complaint preview opens an organized details sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ObgynPatientProfilePage(
+          patient: ClinicPatient(
+            name: 'Salma Ahmed',
+            visitType: 'Antenatal',
+            complaint:
+                'نزيف | البداية: تدريجية · المسار: متزايدة ↑ · المدة: 3 أيام',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final preview = find.text('الشكوى · اضغط لعرض التفاصيل');
+    await tester.ensureVisible(preview);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+
+    expect(find.text('سبب الزيارة والشكوى'), findsOneWidget);
+    expect(find.text('متابعة حمل'), findsNWidgets(2));
+    expect(find.text('الشكوى الرئيسية'), findsOneWidget);
+    expect(find.text('نزيف'), findsNWidgets(2));
+    expect(find.text('البداية'), findsOneWidget);
+    expect(find.text('المسار'), findsOneWidget);
+    expect(find.text('المدة'), findsOneWidget);
+    Navigator.of(tester.element(find.text('سبب الزيارة والشكوى'))).pop();
+    await tester.pumpAndSettle();
   });
 
   test('Rh injection estimate uses both parents Rh factors', () {
@@ -225,7 +281,7 @@ void main() {
     expect(patient('', 'B+').mayNeedRhInjection, isNull);
   });
 
-  testWidgets('patient card shows the Rh estimate when father group is known', (
+  testWidgets('patient card omits blood group details to stay compact', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -242,8 +298,8 @@ void main() {
       ),
     );
 
-    expect(find.text('الأب: B+'), findsOneWidget);
-    expect(find.text('قد تحتاج Anti-D · يلزم تقييم الطبيب'), findsOneWidget);
+    expect(find.text('الأب: B+'), findsNothing);
+    expect(find.text('قد تحتاج Anti-D · يلزم تقييم الطبيب'), findsNothing);
   });
 
   testWidgets('patient form saves the selected father blood group', (

@@ -101,17 +101,25 @@ class ObgynGlassSection extends StatelessWidget {
 
 /// A network image whose (signed) URL is resolved asynchronously.
 class ObgynPhotoImage extends StatelessWidget {
-  const ObgynPhotoImage({super.key, required this.url, required this.fit});
+  const ObgynPhotoImage({
+    super.key,
+    required this.url,
+    required this.fit,
+    this.onRetry,
+  });
 
   final Future<String> url;
   final BoxFit fit;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<String>(
       future: url,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return _placeholder(Icons.broken_image_rounded);
+        if (snapshot.hasError) {
+          return _placeholder(Icons.broken_image_rounded, retry: onRetry);
+        }
         final data = snapshot.data;
         if (data == null) return _placeholder(null);
         if (data.startsWith('data:')) {
@@ -120,10 +128,10 @@ class ObgynPhotoImage extends StatelessWidget {
               base64Decode(data.substring(data.indexOf(',') + 1)),
               fit: fit,
               errorBuilder: (context, error, stack) =>
-                  _placeholder(Icons.broken_image_rounded),
+                  _placeholder(Icons.broken_image_rounded, retry: onRetry),
             );
           } on FormatException {
-            return _placeholder(Icons.broken_image_rounded);
+            return _placeholder(Icons.broken_image_rounded, retry: onRetry);
           }
         }
         return Image.network(
@@ -132,13 +140,13 @@ class ObgynPhotoImage extends StatelessWidget {
           loadingBuilder: (context, child, progress) =>
               progress == null ? child : _placeholder(null),
           errorBuilder: (context, error, stack) =>
-              _placeholder(Icons.broken_image_rounded),
+              _placeholder(Icons.broken_image_rounded, retry: onRetry),
         );
       },
     );
   }
 
-  Widget _placeholder(IconData? icon) => ColoredBox(
+  Widget _placeholder(IconData? icon, {VoidCallback? retry}) => ColoredBox(
     color: _blue.withValues(alpha: 0.10),
     child: Center(
       child: icon == null
@@ -147,7 +155,30 @@ class ObgynPhotoImage extends StatelessWidget {
               height: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : Icon(icon, color: _muted),
+          : retry == null
+          ? Icon(icon, color: _muted)
+          : InkWell(
+              onTap: retry,
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.refresh_rounded, color: _muted, size: 22),
+                    const SizedBox(height: 3),
+                    Text(
+                      'إعادة المحاولة',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _muted,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     ),
   );
 }

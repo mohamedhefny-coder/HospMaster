@@ -384,6 +384,14 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
 
 String describeObgynPatientStorageError(Object error) {
   final message = '$error';
+  if (message.contains('address') &&
+      (message.contains('column') ||
+          message.contains('PGRST204') ||
+          message.contains('schema cache'))) {
+    return 'حقل العنوان غير موجود في قاعدة البيانات. شغّل ملف '
+        'supabase/migrations/20261202_obgyn_patient_address.sql في Supabase '
+        'ثم أعد المحاولة.';
+  }
   if ((message.contains('whatsapp') || message.contains('height')) &&
       message.contains('column')) {
     return 'حقلا واتساب والطول غير جاهزين. شغّل ملف '
@@ -408,7 +416,7 @@ String describeObgynPatientStorageError(Object error) {
         'supabase/migrations/20261202_obgyn_visits_ultrasounds.sql في Supabase ثم أعد المحاولة.';
   }
   if (message.contains('row-level security') || message.contains('42501')) {
-    return 'لا تسمح سياسات الأمان بحفظ سجلات عيادة النساء. '
+    return 'لا تسمح سياسات الأمان بالوصول إلى بيانات أو صور عيادة النساء. '
         'تأكد من تشغيل migrations ومن اعتماد خدمة عيادة النساء لهذا الحساب.';
   }
   if (message.contains('PGRST205') || message.contains('42P01')) {
@@ -419,7 +427,9 @@ String describeObgynPatientStorageError(Object error) {
       message.contains('Bucket not found') ||
       (message.contains('images') && message.contains('column'))) {
     return 'خدمة صور المرضى غير جاهزة. شغّل ملف '
-        'supabase/migrations/20261201_obgyn_patient_images.sql في Supabase ثم أعد المحاولة.';
+        'supabase/migrations/20261201_obgyn_patient_images.sql وملف '
+        'supabase/migrations/20261203_service_workspaces.sql في Supabase '
+        'ثم أعد المحاولة.';
   }
   return message;
 }

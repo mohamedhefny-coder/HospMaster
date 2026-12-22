@@ -4,6 +4,7 @@ import 'package:hospmaster/clinic/obgyn_document_actions.dart';
 import 'package:hospmaster/clinic/obgyn_documents.dart';
 import 'package:hospmaster/clinic/obgyn_patient_form_page.dart';
 import 'package:hospmaster/clinic/obgyn_patient_repository.dart';
+import 'package:hospmaster/clinic/obgyn_records.dart';
 import 'package:hospmaster/clinic/obgyn_widgets.dart';
 import 'package:hospmaster/clinic/obgyn_followup_sections.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
@@ -50,6 +51,7 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
 
   late ClinicPatient patient = widget.patient;
   final _urls = <String, Future<String>>{};
+  bool _reportedImageError = false;
   bool _busy = false;
 
   Future<void> _showReport() async {
@@ -678,17 +680,129 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
           ],
           if (patient.complaint.isNotEmpty) ...[
             const SizedBox(height: 8),
-            _wideNote(
-              'الشكوى · Complaint',
-              patient.complaint,
-              Icons.chat_bubble_rounded,
-              _rose,
-            ),
+            _complaintPreview(),
           ],
         ],
       ),
     );
   }
+
+  Widget _complaintPreview() {
+    final summary = ObgynComplaintSummary.parse(patient.complaint);
+    final complaint = summary.complaint.isEmpty
+        ? 'عرض تفاصيل الشكوى'
+        : summary.complaint;
+    return InkWell(
+      onTap: _showComplaintDetails,
+      borderRadius: BorderRadius.circular(14),
+      child: _wideNote(
+        'الشكوى · اضغط لعرض التفاصيل',
+        complaint,
+        Icons.chat_bubble_rounded,
+        _rose,
+      ),
+    );
+  }
+
+  Future<void> _showComplaintDetails() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) {
+      final summary = ObgynComplaintSummary.parse(patient.complaint);
+      final maxHeight = MediaQuery.of(context).size.height * 0.75;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'سبب الزيارة والشكوى',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _complaintDetail(
+                  'الفئة',
+                  obgynVisitTypeLabel(patient.visitType),
+                  _teal,
+                  Icons.medical_information_rounded,
+                ),
+                if (summary.complaint.isNotEmpty)
+                  _complaintDetail(
+                    'الشكوى الرئيسية',
+                    summary.complaint,
+                    _rose,
+                    Icons.chat_bubble_rounded,
+                  ),
+                for (final detail in summary.details.entries)
+                  _complaintDetail(
+                    detail.key,
+                    detail.value,
+                    _violet,
+                    Icons.notes_rounded,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _complaintDetail(
+    String label,
+    String value,
+    Color color,
+    IconData icon,
+  ) => Container(
+    margin: const EdgeInsets.only(bottom: 9),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(14),
+      border: BorderDirectional(start: BorderSide(color: color, width: 3)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: color),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                value,
+                style: const TextStyle(
+                  color: _ink,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _history() {
     return _section(
@@ -823,7 +937,17 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
               borderRadius: BorderRadius.circular(16),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: ObgynPhotoImage(url: _urlFor(path), fit: BoxFit.cover),
+                child: ObgynPhotoImage(
+                  url: _urlFor(path),
+                  fit: BoxFit.cover,
+                  onRetry: () {
+                    if (!mounted) return;
+                    setState(() {
+                      _urls.remove(path);
+                      _reportedImageError = false;
+                    });
+                  },
+                ),
               ),
             ),
           ),
@@ -854,8 +978,26 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
     );
   }
 
-  Future<String> _urlFor(String path) =>
-      _urls.putIfAbsent(path, () => widget.repository!.imageUrl(path));
+  Future<String> _urlFor(String path) => _urls.putIfAbsent(path, () async {
+    try {
+      return await widget.repository!.imageUrl(path);
+    } on Exception catch (error) {
+      if (!_reportedImageError) {
+        _reportedImageError = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'تعذر تحميل صورة الفحص: ${describeObgynPatientStorageError(error)}',
+              ),
+            ),
+          );
+        });
+      }
+      rethrow;
+    }
+  });
 
   Future<void> _openViewer(int index) {
     return showDialog<void>(
@@ -1126,10 +1268,22 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
   );
 
   (String, IconData) _visitStatus(String visitType) => switch (visitType) {
-    'Antenatal' => ('متابعة حمل', Icons.pregnant_woman_rounded),
-    'Gynecology' => ('كشف نساء', Icons.favorite_outline_rounded),
-    'Postnatal' => ('ما بعد الولادة', Icons.baby_changing_station_outlined),
-    'Fertility' => ('تأخر الإنجاب', Icons.favorite_border_rounded),
+    'Antenatal' => (
+      obgynVisitTypeLabel(visitType),
+      Icons.pregnant_woman_rounded,
+    ),
+    'Gynecology' => (
+      obgynVisitTypeLabel(visitType),
+      Icons.favorite_outline_rounded,
+    ),
+    'Postnatal' => (
+      obgynVisitTypeLabel(visitType),
+      Icons.baby_changing_station_outlined,
+    ),
+    'Fertility' => (
+      obgynVisitTypeLabel(visitType),
+      Icons.favorite_border_rounded,
+    ),
     _ => ('زيارة نسائية', Icons.medical_information_outlined),
   };
 

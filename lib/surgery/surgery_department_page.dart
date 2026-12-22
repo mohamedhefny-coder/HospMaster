@@ -1196,6 +1196,7 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
                 initialPatient?.date ?? _formatDate(DateTime.now()),
               );
     bool isSubmitting = false;
+    bool duplicatePhoneWarning = false;
     String? ageError;
     String? diagnosisError;
     final scrollController = ScrollController();
@@ -1211,6 +1212,17 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
     daysController.text = ageParts.$3;
     dateController.text = initialPatient?.date ?? _formatDate(DateTime.now());
     notesController.text = initialPatient?.notes ?? '';
+
+    bool hasDuplicatePhone() {
+      final existingPhones = _waitingPatients
+          .where((patient) => patient.id != initialPatient?.id)
+          .map((patient) => patient.phone);
+      return hasDuplicateWaitingListPhone(phoneController.text, existingPhones);
+    }
+
+    duplicatePhoneWarning =
+        _validatePhoneNumbers(phoneController.text) == null &&
+        hasDuplicatePhone();
 
     final result = await showDialog<_WaitingPatient>(
       context: context,
@@ -1348,6 +1360,10 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
 
             void submit() {
               if (isSubmitting) return;
+              duplicatePhoneWarning =
+                  _validatePhoneNumbers(phoneController.text) == null &&
+                  hasDuplicatePhone();
+              setDialogState(() {});
               final formOk = formKey.currentState!.validate();
               final ageText = _formatAge(
                 years: yearsController.text,
@@ -1664,11 +1680,26 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
                           controller: phoneController,
                           textInputAction: TextInputAction.next,
                           keyboardType: TextInputType.phone,
-                          decoration: const InputDecoration(
+                          onChanged: (_) {
+                            setDialogState(() {
+                              duplicatePhoneWarning =
+                                  _validatePhoneNumbers(phoneController.text) ==
+                                      null &&
+                                  hasDuplicatePhone();
+                            });
+                          },
+                          decoration: InputDecoration(
                             labelText: 'phone',
                             prefixIcon: Icon(Icons.phone_outlined),
                             hintText: '11 رقمًا',
                             isDense: true,
+                            helperText: duplicatePhoneWarning
+                                ? 'رقم الهاتف مسجل مسبقًا؛ تأكد من عدم تكرار ملف المريض'
+                                : null,
+                            helperStyle: const TextStyle(
+                              color: Color(0xFFB45309),
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           validator: _validatePhoneNumbers,
                         ),
@@ -2127,11 +2158,15 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            isEditing
-                ? 'تم حفظ التعديل؛ حالة المزامنة موضحة أعلى الشاشة'
-                : widget.isDemo
-                ? 'تمت الإضافة تجريبياً (تُحذف عند الخروج)'
-                : 'تم حفظ المريض؛ حالة المزامنة موضحة أعلى الشاشة',
+            [
+              if (duplicatePhoneWarning)
+                'تنبيه: رقم الهاتف مسجل مسبقًا؛ تم الحفظ مع ذلك.',
+              isEditing
+                  ? 'تم حفظ التعديل؛ حالة المزامنة موضحة أعلى الشاشة'
+                  : widget.isDemo
+                  ? 'تمت الإضافة تجريبياً (تُحذف عند الخروج)'
+                  : 'تم حفظ المريض؛ حالة المزامنة موضحة أعلى الشاشة',
+            ].join(' '),
           ),
         ),
       );
