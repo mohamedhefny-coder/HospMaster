@@ -341,6 +341,8 @@ class ServiceAccessEntry {
     required this.status,
     this.userId,
     this.requestedAt,
+    this.decidedAt,
+    this.workspaceJoinedAt,
     this.workspaceId,
     this.workspaceCode,
     this.workspaceName,
@@ -366,6 +368,10 @@ class ServiceAccessEntry {
       ),
       status: AccessStatus.fromKey(row['status'] as String? ?? ''),
       requestedAt: DateTime.tryParse(row['requested_at'] as String? ?? ''),
+      decidedAt: DateTime.tryParse(row['decided_at'] as String? ?? ''),
+      workspaceJoinedAt: DateTime.tryParse(
+        row['workspace_joined_at'] as String? ?? '',
+      ),
       workspaceId: row['workspace_id'] as String?,
       workspaceCode: (row['service_workspaces'] as Map?)?['code'] as String?,
       workspaceName:
@@ -379,6 +385,8 @@ class ServiceAccessEntry {
   final HospService? service;
   final AccessStatus status;
   final DateTime? requestedAt;
+  final DateTime? decidedAt;
+  final DateTime? workspaceJoinedAt;
   final String? workspaceId;
   final String? workspaceCode;
   final String? workspaceName;
@@ -493,21 +501,55 @@ class WorkspaceMember {
     required this.isOwner,
     required this.isMe,
     required this.canViewAccounts,
+    this.fullName,
   });
 
   factory WorkspaceMember.fromRow(Map<String, dynamic> row) => WorkspaceMember(
     accessId: row['access_id'].toString(),
     email: row['email'] as String? ?? '',
+    fullName: row['full_name'] as String?,
     isOwner: row['is_owner'] as bool? ?? false,
     isMe: row['is_me'] as bool? ?? false,
-    canViewAccounts: row['can_view_accounts'] as bool? ?? true,
+    canViewAccounts: row['can_view_accounts'] == true,
   );
 
   final String accessId;
   final String email;
+  final String? fullName;
   final bool isOwner;
   final bool isMe;
   final bool canViewAccounts;
+}
+
+class AccountManagementRequest {
+  const AccountManagementRequest({
+    required this.id,
+    required this.email,
+    required this.kind,
+    required this.status,
+    this.accessId,
+    this.service,
+    this.requestedAt,
+  });
+
+  factory AccountManagementRequest.fromRow(Map<String, dynamic> row) =>
+      AccountManagementRequest(
+        id: row['id'] as String,
+        email: row['email'] as String,
+        kind: row['kind'] as String,
+        status: row['status'] as String,
+        accessId: row['access_id'] as String?,
+        service: row['service'] as String?,
+        requestedAt: DateTime.tryParse(row['requested_at'] as String? ?? ''),
+      );
+
+  final String id;
+  final String email;
+  final String kind;
+  final String status;
+  final String? accessId;
+  final String? service;
+  final DateTime? requestedAt;
 }
 
 /// What the signed-in user is allowed to open.
@@ -599,6 +641,9 @@ class ServiceAccessRepository {
   final SupabaseClient _client;
 
   User? get _user => _client.auth.currentUser;
+  User? get currentUser => _user;
+
+  Future<void> signOut() => _client.auth.signOut();
 
   Future<List<SurgeryDepartmentService>> listSurgeryDepartments() async {
     final rows = await _client
@@ -648,6 +693,14 @@ class ServiceAccessRepository {
     final user = _user;
     try {
       final services = await listServices();
+      if (user?.appMetadata['role'] == 'admin') {
+        await _client.rpc(
+          'ensure_admin_service_workspaces',
+          params: {
+            'p_services': services.map((service) => service.key).toList(),
+          },
+        );
+      }
       final entries = await _select(services);
       final access = ServiceAccess.forUser(
         entries,
@@ -657,18 +710,36 @@ class ServiceAccessRepository {
         availableServices: services,
       );
       if (user != null) {
+        final email = user.email?.toLowerCase();
+        final ownEntriesByService = <String, ServiceAccessEntry>{};
         for (final entry in entries) {
+          final isMine =
+              entry.userId == user.id ||
+              (email != null && entry.email == email);
           final service = entry.service;
-          final workspaceId = entry.workspaceId;
-          if (entry.status == AccessStatus.approved &&
-              service != null &&
-              workspaceId != null) {
-            await OfflineSyncStore.instance.cacheWorkspaceId(
-              client: _client,
-              service: service.key,
-              workspaceId: workspaceId,
-            );
+          if (!isMine ||
+              entry.status != AccessStatus.approved ||
+              service == null ||
+              entry.workspaceId == null) {
+            continue;
           }
+          final previous = ownEntriesByService[service.key];
+          final joinedAt = entry.workspaceJoinedAt ?? entry.decidedAt;
+          final previousJoinedAt =
+              previous?.workspaceJoinedAt ?? previous?.decidedAt;
+          if (previous == null ||
+              (joinedAt != null &&
+                  (previousJoinedAt == null ||
+                      joinedAt.isAfter(previousJoinedAt)))) {
+            ownEntriesByService[service.key] = entry;
+          }
+        }
+        for (final entry in ownEntriesByService.values) {
+          await OfflineSyncStore.instance.cacheWorkspaceId(
+            client: _client,
+            service: entry.service!.key,
+            workspaceId: entry.workspaceId!,
+          );
         }
         await OfflineSyncStore.instance.putJsonValue(
           client: _client,
@@ -819,19 +890,13 @@ class ServiceAccessRepository {
   }
 
   /// Admin only: like [listUsers] plus profile data and suspension state.
-  /// Falls back to the basic directory until the account-controls migration
-  /// has run.
   Future<List<RegisteredUser>> listUsersDetailed() async {
-    try {
-      final rows =
-          await _client.rpc('admin_list_users_detailed') as List<dynamic>;
-      return [
-        for (final row in rows)
-          RegisteredUser.fromRow(Map<String, dynamic>.from(row as Map)),
-      ];
-    } on PostgrestException {
-      return listUsers();
-    }
+    final rows =
+        await _client.rpc('admin_list_users_detailed') as List<dynamic>;
+    return [
+      for (final row in rows)
+        RegisteredUser.fromRow(Map<String, dynamic>.from(row as Map)),
+    ];
   }
 
   Future<void> setSuspended(String userId, bool suspended) async {
@@ -952,6 +1017,79 @@ class ServiceAccessRepository {
     ];
   }
 
+  Future<void> addWorkspaceMember(String email, String service) async {
+    await _client.rpc(
+      'owner_add_workspace_member',
+      params: {'p_email': email.trim().toLowerCase(), 'p_service': service},
+    );
+  }
+
+  Future<void> removeWorkspaceMember(String accessId) async {
+    await _client.rpc(
+      'owner_remove_workspace_member',
+      params: {'p_access_id': accessId},
+    );
+  }
+
+  Future<List<ServiceAccessEntry>> listMySubscriptions() async {
+    final user = _user;
+    if (user == null) throw StateError('Sign in first.');
+    final entries = await _select(await listServices());
+    final email = user.email?.toLowerCase();
+    return [
+      for (final entry in entries)
+        if (entry.status == AccessStatus.approved &&
+            (entry.userId == user.id ||
+                (email != null && entry.email == email)))
+          entry,
+    ];
+  }
+
+  Future<List<AccountManagementRequest>> listAccountRequests() async {
+    final rows = await _client
+        .from('account_management_requests')
+        .select()
+        .order('requested_at', ascending: false);
+    return [
+      for (final row in rows)
+        AccountManagementRequest.fromRow(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  Future<void> requestAccountDeletion() =>
+      _client.rpc('request_account_deletion');
+
+  Future<String> cancelMyService(String accessId, String service) async {
+    if (OfflineSyncStore.instance.state.value.pendingCount > 0) {
+      throw StateError(
+        'Sync pending changes before cancelling a subscription.',
+      );
+    }
+    await OfflineSyncStore.instance.invalidateAccess(
+      client: _client,
+      service: service,
+    );
+    final result = await _client.rpc(
+      'cancel_my_service',
+      params: {'p_access_id': accessId},
+    );
+    if (result is! String || (result != 'requested' && result != 'cancelled')) {
+      throw StateError('Unexpected cancellation result: $result');
+    }
+    return result;
+  }
+
+  Future<void> transferWorkspaceOwner(String accessId) => _client.rpc(
+    'transfer_workspace_owner',
+    params: {'p_access_id': accessId},
+  );
+
+  Future<void> resolveAccountRequest(String id, {required bool approve}) =>
+      _client.rpc(
+        'admin_resolve_account_request',
+        params: {'p_request_id': id, 'p_approve': approve},
+      );
+
   Future<void> setMemberAccountsPermission(String accessId, bool allowed) =>
       _client.rpc(
         'set_member_accounts_permission',
@@ -959,18 +1097,14 @@ class ServiceAccessRepository {
       );
 
   /// Whether the signed-in user may open the Statistics and Revenue tabs.
-  /// Defaults to true when signed out or when the migration is not applied.
   Future<bool> canViewAccounts(String service) async {
-    if (_user == null) return true;
-    try {
-      final result = await _client.rpc(
-        'my_accounts_permission',
-        params: {'p_service': service},
-      );
-      return result != false;
-    } catch (_) {
-      return true;
-    }
+    if (_user == null) return false;
+    final result = await _client.rpc(
+      'my_accounts_permission',
+      params: {'p_service': service},
+    );
+    if (result is! bool) throw StateError('Invalid accounts permission.');
+    return result;
   }
 
   Future<String> currentWorkspaceId(String service) async {

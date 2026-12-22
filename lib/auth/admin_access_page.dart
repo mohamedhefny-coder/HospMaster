@@ -4,26 +4,32 @@ import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/auth/subscriber_gate.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+enum _UserFilter { all, active, suspended, unassigned }
+
 /// Admin screen: approve / reject service requests, manage users' services
 /// and pre-approve new users by e-mail.
 class AdminAccessPage extends StatefulWidget {
-  const AdminAccessPage({super.key, this.isArabic = true});
+  const AdminAccessPage({super.key, this.isArabic = true, this.repository});
 
   final bool isArabic;
+  final ServiceAccessRepository? repository;
 
   @override
   State<AdminAccessPage> createState() => _AdminAccessPageState();
 }
 
 class _AdminAccessPageState extends State<AdminAccessPage> {
-  final _repository = ServiceAccessRepository();
+  late final _repository = widget.repository ?? ServiceAccessRepository();
   final _searchController = TextEditingController();
   List<ServiceAccessEntry>? _entries;
   List<HospService> _services = HospService.values;
   List<RegisteredUser> _registered = const [];
+  List<AccountManagementRequest> _accountRequests = const [];
   String? _error;
   String _query = '';
   ServiceCategory? _category;
+  ServiceCategory? _serviceCategory;
+  _UserFilter _userFilter = _UserFilter.all;
   AccessStatus _statusFilter = AccessStatus.pending;
   bool _busy = false;
   int _section = 0;
@@ -43,28 +49,27 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<bool> _load() async {
     try {
       final entries = await _repository.listAll();
       final services = await _repository.listServices();
-      var registered = _registered;
-      try {
-        registered = await _repository.listUsersDetailed();
-      } catch (_) {
-        // The directory is optional until 20261127_admin_user_directory.sql runs.
-      }
+      final registered = await _repository.listUsersDetailed();
+      final accountRequests = await _repository.listAccountRequests();
       if (mounted) {
         setState(() {
           _entries = entries;
           _services = services;
           _registered = registered;
+          _accountRequests = accountRequests;
           _error = null;
         });
       }
+      return true;
     } catch (e) {
       if (mounted) {
         setState(() => _error = accessErrorMessage(e, widget.isArabic));
       }
+      return false;
     }
   }
 
@@ -105,16 +110,24 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     }
   }
 
-  Future<bool> _run(Future<void> Function() action) async {
+  Future<bool> _run(
+    Future<void> Function() action, {
+    bool partialPossible = false,
+  }) async {
     setState(() => _busy = true);
     try {
       await action();
-      await _load();
-      return true;
+      return await _load();
     } catch (e) {
+      if (partialPossible) await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(accessErrorMessage(e, widget.isArabic))),
+          SnackBar(
+            content: Text(
+              '${accessErrorMessage(e, widget.isArabic)}'
+              '${partialPossible ? '\n${tr('قد تكون بعض التغييرات قد حُفظت؛ راجع البيانات قبل إعادة المحاولة.', 'Some changes may have been saved; review the data before retrying.')}' : ''}',
+            ),
+          ),
         );
       }
       return false;
@@ -123,7 +136,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     }
   }
 
-  Future<void> _addUser() async {
+  Future<void> _addUser({String? email, HospService? service}) async {
     final user = await showDialog<_NewUser>(
       context: context,
       builder: (_) => _AddUserDialog(
@@ -131,15 +144,37 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
         emails: [for (final user in _registered) user.email],
         services: _services,
         loadWorkspaces: _repository.listWorkspaces,
+        initialEmail: email,
+        initialService: service,
       ),
     );
-    if (user == null) return;
+    if (user == null || !mounted) return;
+    final replacesAccess = (_entries ?? const <ServiceAccessEntry>[]).any(
+      (entry) =>
+          entry.email == user.email.trim().toLowerCase() &&
+          entry.status == AccessStatus.approved &&
+          user.assignments.any(
+            (assignment) => assignment.service == entry.service,
+          ),
+    );
+    if (replacesAccess &&
+        !await _confirm(
+          tr('تغيير مساحة الخدمة', 'Change service workspace'),
+          tr(
+            'لدى هذا المستخدم صلاحية فعّالة لإحدى الخدمات المحددة. سيستبدل الحفظ مساحة الخدمة الحالية بالمساحة المختارة.',
+            'This user already has active access to a selected service. Saving will replace its current workspace with the selected workspace.',
+          ),
+        )) {
+      return;
+    }
+    if (!mounted) return;
     final ok = await _run(
       () => _repository.grant(user.email, user.assignments),
+      partialPossible: user.assignments.length > 1,
     );
     if (!ok || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(tr('تمت إضافة المستخدم', 'User added'))),
+      SnackBar(content: Text(tr('تم حفظ الصلاحيات', 'Access saved'))),
     );
   }
 
@@ -162,6 +197,15 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
         if (entry.status == AccessStatus.pending && entry.service != null)
           entry,
     ];
+    final pendingAccountRequests = [
+      for (final request in _accountRequests)
+        if (request.status == 'pending' &&
+            _matches('${request.email} ${request.service ?? ''}'))
+          request,
+    ];
+    final accountRequestCount = _accountRequests
+        .where((request) => request.status == 'pending')
+        .length;
     final pending = [
       for (final entry in entries ?? <ServiceAccessEntry>[])
         if (entry.status == _statusFilter &&
@@ -178,12 +222,24 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       if (entry.service == null) continue;
       byEmail.putIfAbsent(entry.email, () => []).add(entry);
     }
+    for (final user in _registered) {
+      byEmail.putIfAbsent(user.email, () => []);
+    }
     final allUserCount = byEmail.length;
-    byEmail.removeWhere(
-      (email, userEntries) => !_matches(
-        '$email ${userEntries.map((entry) => '${entry.service!.label(widget.isArabic)} ${entry.workspaceName ?? ''} ${entry.workspaceCode ?? ''}').join(' ')}',
-      ),
-    );
+    byEmail.removeWhere((email, userEntries) {
+      final user = _userFor(email);
+      final matchesQuery = _matches(
+        '$email ${user?.fullName ?? ''} ${user?.phone ?? ''} '
+        '${userEntries.map((entry) => '${entry.requesterName ?? ''} ${entry.service!.label(widget.isArabic)} ${entry.workspaceName ?? ''} ${entry.workspaceCode ?? ''}').join(' ')}',
+      );
+      final matchesFilter = switch (_userFilter) {
+        _UserFilter.all => true,
+        _UserFilter.active => user != null && !user.suspended,
+        _UserFilter.suspended => user?.suspended == true,
+        _UserFilter.unassigned => userEntries.isEmpty,
+      };
+      return !matchesQuery || !matchesFilter;
+    });
     final allApproved = [
       for (final entry in entries ?? <ServiceAccessEntry>[])
         if (entry.status == AccessStatus.approved && entry.service != null)
@@ -194,7 +250,8 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
         if (entry.status == AccessStatus.approved &&
             entry.service != null &&
             _matches(
-              '${entry.email} ${entry.service!.label(widget.isArabic)} '
+              '${entry.email} ${_displayName(entry.email, [entry])} '
+              '${entry.service!.label(widget.isArabic)} '
               '${entry.workspaceName ?? ''} ${entry.workspaceCode ?? ''}',
             ))
           entry,
@@ -223,15 +280,14 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                             selected: _section,
                             isArabic: widget.isArabic,
                             pendingCount: allPending.length,
+                            accountRequestCount: accountRequestCount,
                             onSelected: _selectSection,
                           ),
                         if (_section != 0 && !desktop) _buildSearchBar(),
                         if (_section == 0)
                           _overviewHeader(
                             pendingCount: allPending.length,
-                            userCount: _registered.isEmpty
-                                ? allUserCount
-                                : _registered.length,
+                            userCount: allUserCount,
                             accessCount: allApproved.length,
                             serviceCount: _services.length,
                             onSectionSelected: _selectSection,
@@ -247,7 +303,8 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                               ),
                               1 => _requestsTab(pending),
                               2 => _usersTab(byEmail),
-                              _ => _subscribersTab(approved),
+                              3 => _subscribersTab(approved),
+                              _ => _accountRequestsTab(pendingAccountRequests),
                             },
                           ),
                         ),
@@ -264,12 +321,11 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                         selected: _section,
                         isArabic: widget.isArabic,
                         pendingCount: allPending.length,
-                        userCount: _registered.isEmpty
-                            ? allUserCount
-                            : _registered.length,
+                        userCount: allUserCount,
                         accessCount: allApproved.length,
+                        accountRequestCount: accountRequestCount,
                         onSelected: _selectSection,
-                        onAddUser: _addUser,
+                        onAddUser: _busy ? null : () => _addUser(),
                         onRefresh: _busy ? null : _load,
                       ),
                       const VerticalDivider(width: 1),
@@ -298,7 +354,8 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       tr('لوحة المؤشرات', 'Dashboard'),
       tr('إدارة الطلبات', 'Requests management'),
       tr('إدارة المستخدمين', 'Users management'),
-      tr('إدارة الصلاحيات', 'Access management'),
+      tr('إدارة الخدمات والصلاحيات', 'Services & access'),
+      tr('طلبات الحسابات', 'Account requests'),
     ];
     final descriptions = [
       tr('نظرة فورية على أداء المنصة', 'A live overview of the platform'),
@@ -313,6 +370,10 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       tr(
         'نظّم الاشتراكات والمساحات المفعّلة',
         'Organize active subscriptions and workspaces',
+      ),
+      tr(
+        'راجع طلبات حذف الحساب وإلغاء الاشتراك',
+        'Review account deletion and subscription cancellation requests',
       ),
     ];
     return Container(
@@ -351,8 +412,8 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
             SizedBox(width: 320, child: _searchField()),
           if (!desktop || _section == 0)
             IconButton.filledTonal(
-              tooltip: tr('إضافة مستخدم', 'Add user'),
-              onPressed: _busy ? null : _addUser,
+              tooltip: tr('منح صلاحية خدمة', 'Grant service access'),
+              onPressed: _busy ? null : () => _addUser(),
               icon: const Icon(Icons.person_add_alt_1_rounded),
             ),
           const SizedBox(width: 8),
@@ -582,6 +643,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                       label: tr('الخدمات', 'Services'),
                       value: serviceCount,
                       color: const Color(0xFF7C3AED),
+                      onTap: () => onSectionSelected(3),
                     ),
                   ),
                 ],
@@ -628,7 +690,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       for (final entry in entries) {
         await _repository.setStatus(entry.id, status);
       }
-    });
+    }, partialPossible: entries.length > 1);
   }
 
   Widget _requestFilters(List<ServiceAccessEntry> visible) {
@@ -1089,6 +1151,26 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
     return null;
   }
 
+  String _displayName(
+    String email, [
+    Iterable<ServiceAccessEntry> entries = const [],
+  ]) {
+    final name = _userFor(email)?.fullName?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    for (final entry in entries) {
+      final requesterName = entry.requesterName?.trim();
+      if (requesterName != null && requesterName.isNotEmpty) {
+        return requesterName;
+      }
+    }
+    return email;
+  }
+
+  String _workspaceCode(ServiceAccessEntry entry) {
+    final code = entry.workspaceCode?.trim();
+    return code == null || code.isEmpty ? tr('غير محدد', 'Not assigned') : code;
+  }
+
   Future<void> _toggleSuspended(RegisteredUser user) async {
     final suspend = !user.suspended;
     final ok = await _confirm(
@@ -1111,11 +1193,18 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
 
   Future<void> _deleteAccount(String email, RegisteredUser? user) async {
     final ok = await _confirm(
-      tr('حذف الحساب نهائياً', 'Delete account permanently'),
-      tr(
-        'سيتم حذف $email وكل طلباته وصلاحياته ولا يمكن التراجع.',
-        '$email and all of their requests and access will be removed. This cannot be undone.',
-      ),
+      user == null
+          ? tr('حذف الطلبات والصلاحيات', 'Delete requests and access')
+          : tr('حذف الحساب نهائياً', 'Delete account permanently'),
+      user == null
+          ? tr(
+              'سيتم حذف طلبات وصلاحيات $email ولا يمكن التراجع.',
+              'Requests and access for $email will be removed. This cannot be undone.',
+            )
+          : tr(
+              'سيتم حذف $email وكل طلباته وصلاحياته ولا يمكن التراجع.',
+              '$email and all of their requests and access will be removed. This cannot be undone.',
+            ),
     );
     if (!ok) return;
     await _run(() async {
@@ -1151,10 +1240,38 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
   }
 
   Widget _usersTab(Map<String, List<ServiceAccessEntry>> byEmail) {
-    return LayoutBuilder(
-      builder: (context, constraints) => constraints.maxWidth >= 760
-          ? _usersTables(byEmail)
-          : _usersCards(byEmail),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 4),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                for (final filter in _UserFilter.values)
+                  ChoiceChip(
+                    label: Text(switch (filter) {
+                      _UserFilter.all => tr('الكل', 'All'),
+                      _UserFilter.active => tr('نشط', 'Active'),
+                      _UserFilter.suspended => tr('مجمّد', 'Suspended'),
+                      _UserFilter.unassigned => tr('بدون خدمة', 'No service'),
+                    }),
+                    selected: _userFilter == filter,
+                    onSelected: (_) => setState(() => _userFilter = filter),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth >= 760
+                ? _usersTables(byEmail)
+                : _usersCards(byEmail),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1168,16 +1285,9 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
       ]..sort((a, b) => a.email.compareTo(b.email));
       if (rows.isNotEmpty) groups[service] = rows;
     }
-    final withEntries = {
-      for (final e in _entries ?? const <ServiceAccessEntry>[]) e.email,
-    };
     final unassigned = [
-      for (final user in _registered)
-        if (!withEntries.contains(user.email) &&
-            _matches(
-              '${user.email} ${user.fullName ?? ''} ${user.phone ?? ''}',
-            ))
-          user,
+      for (final item in byEmail.entries)
+        if (item.value.isEmpty) item.key,
     ];
     if (groups.isEmpty && unassigned.isEmpty) return _usersCards(byEmail);
     return ListView(
@@ -1196,7 +1306,7 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
           _userGroup(
             title: tr('بدون خدمة', 'No service'),
             icon: Icons.person_off_outlined,
-            rows: [for (final user in unassigned) _userRow(user.email)],
+            rows: [for (final email in unassigned) _userRow(email)],
           ),
       ],
     );
@@ -1246,6 +1356,12 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                   columns: [
                     DataColumn(label: Text(tr('الاسم', 'Name'))),
                     DataColumn(label: Text(tr('البريد', 'Email'))),
+                    DataColumn(
+                      label: Text(
+                        tr('اسم القسم / العيادة', 'Department / clinic'),
+                      ),
+                    ),
+                    DataColumn(label: Text(tr('كود الخدمة', 'Service code'))),
                     DataColumn(label: Text(tr('الهاتف', 'Phone'))),
                     DataColumn(label: Text(tr('التسجيل', 'Registered'))),
                     DataColumn(label: Text(tr('آخر ظهور', 'Last seen'))),
@@ -1265,14 +1381,20 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
 
   DataRow _userRow(String email, {ServiceAccessEntry? entry}) {
     final user = _userFor(email);
-    final name = user?.fullName?.trim().isNotEmpty == true
-        ? user!.fullName!
-        : (entry?.requesterName ?? '—');
+    final name = _displayName(email, entry == null ? [] : [entry]);
     final suspended = user?.suspended ?? false;
     return DataRow(
       cells: [
         DataCell(Text(name)),
         DataCell(Text(email, textDirection: TextDirection.ltr)),
+        DataCell(
+          Text(
+            entry?.workspaceName?.trim().isNotEmpty == true
+                ? entry!.workspaceName!
+                : '—',
+          ),
+        ),
+        DataCell(Text(entry == null ? '—' : _workspaceCode(entry))),
         DataCell(Text(user?.phone ?? '—', textDirection: TextDirection.ltr)),
         DataCell(Text(_dateText(user?.createdAt))),
         DataCell(Text(formatLastSeen(user?.lastSeen, widget.isArabic))),
@@ -1285,18 +1407,24 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                 ),
         ),
         DataCell(
-          _StatusPill(
-            label: suspended ? tr('مجمّد', 'Suspended') : tr('نشط', 'Active'),
-            color: suspended
-                ? const Color(0xFFB91C1C)
-                : const Color(0xFF15803D),
-          ),
+          user == null
+              ? Text(tr('غير مسجل', 'Not registered'))
+              : _StatusPill(
+                  label: suspended
+                      ? tr('مجمّد', 'Suspended')
+                      : tr('نشط', 'Active'),
+                  color: suspended
+                      ? const Color(0xFFB91C1C)
+                      : const Color(0xFF15803D),
+                ),
         ),
         DataCell(
           PopupMenuButton<String>(
             enabled: !_busy,
             onSelected: (value) {
               switch (value) {
+                case 'grant':
+                  _addUser(email: email);
                 case 'approve':
                   _approveRequest(entry!);
                 case 'revoke':
@@ -1313,6 +1441,10 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
               }
             },
             itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'grant',
+                child: Text(tr('إدارة خدمات المستخدم', 'Manage user services')),
+              ),
               if (entry != null && entry.status != AccessStatus.approved)
                 PopupMenuItem(
                   value: 'approve',
@@ -1340,7 +1472,12 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
               PopupMenuItem(
                 value: 'delete',
                 child: Text(
-                  tr('حذف الحساب', 'Delete account'),
+                  user == null
+                      ? tr(
+                          'حذف الطلبات والصلاحيات',
+                          'Delete requests and access',
+                        )
+                      : tr('حذف الحساب', 'Delete account'),
                   style: const TextStyle(color: Color(0xFFB91C1C)),
                 ),
               ),
@@ -1357,15 +1494,18 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
         icon: _query.isEmpty
             ? Icons.people_outline_rounded
             : Icons.search_off_rounded,
-        title: _query.isEmpty
+        title: _query.isEmpty && _userFilter == _UserFilter.all
             ? tr('لا يوجد مستخدمون بعد', 'No users yet')
             : tr('لا توجد نتائج مطابقة', 'No matching results'),
-        message: _query.isEmpty
+        message: _query.isEmpty && _userFilter == _UserFilter.all
             ? tr(
-                'ستظهر الحسابات هنا بعد منحها صلاحية خدمة.',
-                'Accounts appear here after they receive service access.',
+                'ستظهر الحسابات والطلبات هنا.',
+                'Accounts and requests appear here.',
               )
-            : tr('جرّب كلمة بحث مختلفة.', 'Try a different search term.'),
+            : tr(
+                'جرّب بحثاً أو تصفية مختلفة.',
+                'Try a different search or filter.',
+              ),
       );
     }
     final emails = byEmail.keys.toList()..sort();
@@ -1406,12 +1546,20 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              email,
-                              textDirection: TextDirection.ltr,
+                              _displayName(email, byEmail[email]!),
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
+                            if (_displayName(email, byEmail[email]!) != email)
+                              Text(
+                                email,
+                                textDirection: TextDirection.ltr,
+                                style: const TextStyle(
+                                  color: Color(0xFF61717C),
+                                  fontSize: 12,
+                                ),
+                              ),
                             const SizedBox(height: 3),
                             Text(
                               '${tr('آخر ظهور', 'Last seen')}: ${formatLastSeen(_lastSeen(email), widget.isArabic)}',
@@ -1431,13 +1579,24 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                         enabled: !_busy,
                         onSelected: (value) {
                           final user = _userFor(email);
-                          if (value == 'suspend' && user != null) {
+                          if (value == 'grant') {
+                            _addUser(email: email);
+                          } else if (value == 'suspend' && user != null) {
                             _toggleSuspended(user);
                           } else if (value == 'delete') {
                             _deleteAccount(email, user);
                           }
                         },
                         itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'grant',
+                            child: Text(
+                              tr(
+                                'إدارة خدمات المستخدم',
+                                'Manage user services',
+                              ),
+                            ),
+                          ),
                           if (_userFor(email) != null)
                             PopupMenuItem(
                               value: 'suspend',
@@ -1452,13 +1611,36 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                             ),
                           PopupMenuItem(
                             value: 'delete',
-                            child: Text(tr('حذف الحساب', 'Delete account')),
+                            child: Text(
+                              _userFor(email) == null
+                                  ? tr(
+                                      'حذف الطلبات والصلاحيات',
+                                      'Delete requests and access',
+                                    )
+                                  : tr('حذف الحساب', 'Delete account'),
+                            ),
                           ),
                         ],
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
+                  if (_userFor(email)?.suspended == true)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _StatusPill(
+                        label: tr('مجمّد', 'Suspended'),
+                        color: const Color(0xFFB91C1C),
+                      ),
+                    ),
+                  if (byEmail[email]!.isEmpty)
+                    ListTile(
+                      title: Text(tr('بدون خدمة', 'No service')),
+                      trailing: TextButton(
+                        onPressed: _busy ? null : () => _addUser(email: email),
+                        child: Text(tr('منح خدمة', 'Grant service')),
+                      ),
+                    ),
                   for (final entry in byEmail[email]!)
                     ListTile(
                       contentPadding: const EdgeInsetsDirectional.only(
@@ -1475,9 +1657,10 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                             ? entry.workspaceName!
                             : entry.service!.label(widget.isArabic),
                       ),
-                      subtitle: entry.workspaceName?.trim().isNotEmpty == true
-                          ? Text(entry.service!.label(widget.isArabic))
-                          : null,
+                      subtitle: Text(
+                        '${entry.workspaceName?.trim().isNotEmpty == true ? '${entry.service!.label(widget.isArabic)}\n' : ''}'
+                        '${tr('كود الخدمة', 'Service code')}: ${_workspaceCode(entry)}',
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1536,6 +1719,9 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
   Widget _subscribersTab(List<ServiceAccessEntry> entries) {
     final services = <Widget>[];
     for (final service in _services) {
+      if (_serviceCategory != null && !_serviceCategory!.includes(service)) {
+        continue;
+      }
       final members = [
         for (final entry in entries)
           if (entry.service == service) entry,
@@ -1544,25 +1730,149 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
         services.add(_serviceCard(service, members));
       }
     }
-    if (services.isEmpty) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 4),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: Text(tr('كل الأقسام', 'All sections')),
+                  selected: _serviceCategory == null,
+                  onSelected: (_) => setState(() => _serviceCategory = null),
+                ),
+                for (final category in ServiceCategory.values)
+                  ChoiceChip(
+                    label: Text(category.label(widget.isArabic)),
+                    selected: _serviceCategory == category,
+                    onSelected: (_) =>
+                        setState(() => _serviceCategory = category),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: services.isEmpty
+              ? _EmptyAdminState(
+                  icon: Icons.search_off_rounded,
+                  title: tr('لا توجد نتائج مطابقة', 'No matching results'),
+                  message: tr(
+                    'جرّب بحثاً أو تصفية مختلفة.',
+                    'Try a different search or filter.',
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 96),
+                  children: services,
+                ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _revokeAccess(ServiceAccessEntry entry) async {
+    final confirmed = await _confirm(
+      tr('سحب الصلاحية', 'Revoke access'),
+      tr(
+        'سيُسحب وصول ${entry.email} إلى ${entry.service!.label(true)}.',
+        '${entry.email} will lose access to ${entry.service!.label(false)}.',
+      ),
+    );
+    if (confirmed) {
+      await _run(() => _repository.setStatus(entry.id, AccessStatus.rejected));
+    }
+  }
+
+  Future<void> _resolveAccountRequest(
+    AccountManagementRequest request,
+    bool approve,
+  ) async {
+    final confirmed = await _confirm(
+      approve
+          ? tr('الموافقة على الطلب', 'Approve request')
+          : tr('رفض الطلب', 'Decline request'),
+      approve
+          ? tr(
+              'سيتم تنفيذ طلب ${request.email}. تبقى السجلات المشتركة. يجب نقل ملكية أي كود يضم أعضاء آخرين أولًا.',
+              'The request for ${request.email} will be executed. Shared records remain. Ownership of a shared code must be transferred first.',
+            )
+          : tr(
+              'سيبقى الحساب والاشتراك دون تغيير.',
+              'The account and subscription will remain unchanged.',
+            ),
+    );
+    if (!confirmed) return;
+    await _run(
+      () => _repository.resolveAccountRequest(request.id, approve: approve),
+    );
+  }
+
+  Widget _accountRequestsTab(List<AccountManagementRequest> requests) {
+    if (requests.isEmpty) {
       return _EmptyAdminState(
-        icon: _query.isEmpty
-            ? Icons.verified_user_outlined
-            : Icons.search_off_rounded,
-        title: _query.isEmpty
-            ? tr('لا توجد صلاحيات فعّالة', 'No active access')
-            : tr('لا توجد نتائج مطابقة', 'No matching results'),
-        message: _query.isEmpty
-            ? tr(
-                'ستظهر الصلاحيات بعد قبول طلبات الوصول.',
-                'Access appears here after requests are approved.',
-              )
-            : tr('جرّب كلمة بحث مختلفة.', 'Try a different search term.'),
+        icon: Icons.task_alt_rounded,
+        title: tr('لا توجد طلبات حسابات معلّقة', 'No pending account requests'),
+        message: tr(
+          'ستظهر طلبات الحذف والإلغاء هنا.',
+          'Deletion and cancellation requests appear here.',
+        ),
       );
     }
     return ListView(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 96),
-      children: [...services, const SizedBox(height: 16)],
+      children: [
+        for (final request in requests)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    request.kind == 'delete_account'
+                        ? tr('طلب حذف حساب', 'Account deletion request')
+                        : tr(
+                            'طلب إلغاء اشتراك المالك',
+                            'Owner subscription cancellation',
+                          ),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  Text(request.email, textDirection: TextDirection.ltr),
+                  if (request.service != null)
+                    Text(
+                      HospService.fromKey(
+                            request.service!,
+                            additionalServices: _services,
+                          )?.label(widget.isArabic) ??
+                          request.service!,
+                    ),
+                  Text(_dateText(request.requestedAt)),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _resolveAccountRequest(request, false),
+                        child: Text(tr('رفض', 'Decline')),
+                      ),
+                      FilledButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _resolveAccountRequest(request, true),
+                        child: Text(tr('موافقة', 'Approve')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1589,6 +1899,17 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
           '${tr('صلاحيات فعّالة', 'Active access')}: ${members.length}',
         ),
         children: [
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 20),
+              child: TextButton.icon(
+                onPressed: _busy ? null : () => _addUser(service: service),
+                icon: const Icon(Icons.person_add_alt_1_rounded),
+                label: Text(tr('منح الخدمة', 'Grant service')),
+              ),
+            ),
+          ),
           if (members.isEmpty)
             ListTile(
               dense: true,
@@ -1604,11 +1925,17 @@ class _AdminAccessPageState extends State<AdminAccessPage> {
                 20,
                 0,
               ),
-              title: Text(entry.email, textDirection: TextDirection.ltr),
+              title: Text(_displayName(entry.email, [entry])),
               subtitle: Text(
+                '${_displayName(entry.email, [entry]) != entry.email ? '${entry.email}\n' : ''}'
                 '${entry.workspaceName?.trim().isNotEmpty == true ? '${tr('اسم القسم / العيادة', 'Department / clinic')}: ${entry.workspaceName} · ' : ''}'
-                '${tr('الكود', 'Code')}: ${entry.workspaceCode ?? tr('غير محدد', 'Not assigned')} · '
+                '${tr('كود الخدمة', 'Service code')}: ${_workspaceCode(entry)} · '
                 '${tr('آخر ظهور', 'Last seen')}: ${formatLastSeen(_lastSeen(entry.email), widget.isArabic)}',
+              ),
+              trailing: IconButton(
+                tooltip: tr('سحب الصلاحية', 'Revoke access'),
+                onPressed: _busy ? null : () => _revokeAccess(entry),
+                icon: const Icon(Icons.person_remove_outlined),
               ),
             ),
         ],
@@ -1624,6 +1951,7 @@ class _AdminSidebar extends StatelessWidget {
     required this.pendingCount,
     required this.userCount,
     required this.accessCount,
+    required this.accountRequestCount,
     required this.onSelected,
     required this.onAddUser,
     this.onRefresh,
@@ -1634,8 +1962,9 @@ class _AdminSidebar extends StatelessWidget {
   final int pendingCount;
   final int userCount;
   final int accessCount;
+  final int accountRequestCount;
   final ValueChanged<int> onSelected;
-  final VoidCallback onAddUser;
+  final VoidCallback? onAddUser;
   final VoidCallback? onRefresh;
 
   String tr(String ar, String en) => isArabic ? ar : en;
@@ -1753,6 +2082,13 @@ class _AdminSidebar extends StatelessWidget {
                       selected: selected == 3,
                       onTap: () => onSelected(3),
                     ),
+                    _SidebarItem(
+                      icon: Icons.manage_accounts_outlined,
+                      label: tr('طلبات الحسابات', 'Account requests'),
+                      count: accountRequestCount,
+                      selected: selected == 4,
+                      onTap: () => onSelected(4),
+                    ),
                   ],
                 ),
               ),
@@ -1772,7 +2108,7 @@ class _AdminSidebar extends StatelessWidget {
                           ),
                         ),
                         icon: const Icon(Icons.person_add_alt_1_rounded),
-                        label: Text(tr('إضافة مستخدم', 'Add user')),
+                        label: Text(tr('منح صلاحية خدمة', 'Grant service')),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -1881,24 +2217,27 @@ class _AdminMobileNav extends StatelessWidget {
     required this.selected,
     required this.isArabic,
     required this.pendingCount,
+    required this.accountRequestCount,
     required this.onSelected,
   });
 
   final int selected;
   final bool isArabic;
   final int pendingCount;
+  final int accountRequestCount;
   final ValueChanged<int> onSelected;
 
   @override
   Widget build(BuildContext context) {
     final labels = isArabic
-        ? ['المؤشرات', 'الطلبات', 'المستخدمون', 'الصلاحيات']
-        : ['Dashboard', 'Requests', 'Users', 'Access'];
+        ? ['المؤشرات', 'الطلبات', 'المستخدمون', 'الصلاحيات', 'طلبات الحسابات']
+        : ['Dashboard', 'Requests', 'Users', 'Access', 'Account requests'];
     final icons = [
       Icons.space_dashboard_rounded,
       Icons.inbox_rounded,
       Icons.groups_2_rounded,
       Icons.verified_user_rounded,
+      Icons.manage_accounts_outlined,
     ];
     return SizedBox(
       height: 58,
@@ -1918,6 +2257,16 @@ class _AdminMobileNav extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   '$pendingCount',
+                  style: const TextStyle(
+                    color: Color(0xFFB45309),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+              if (index == 4 && accountRequestCount > 0) ...[
+                const SizedBox(width: 6),
+                Text(
+                  '$accountRequestCount',
                   style: const TextStyle(
                     color: Color(0xFFB45309),
                     fontWeight: FontWeight.w800,
@@ -2301,6 +2650,8 @@ class _AddUserDialog extends StatefulWidget {
     required this.emails,
     required this.services,
     required this.loadWorkspaces,
+    this.initialEmail,
+    this.initialService,
   });
 
   final bool isArabic;
@@ -2308,6 +2659,8 @@ class _AddUserDialog extends StatefulWidget {
   final List<HospService> services;
   final Future<List<ServiceWorkspace>> Function(HospService service)
   loadWorkspaces;
+  final String? initialEmail;
+  final HospService? initialService;
 
   @override
   State<_AddUserDialog> createState() => _AddUserDialogState();
@@ -2316,7 +2669,7 @@ class _AddUserDialog extends StatefulWidget {
 class _AddUserDialogState extends State<_AddUserDialog> {
   static const _newWorkspace = 'new';
 
-  final _email = TextEditingController();
+  late final _email = TextEditingController(text: widget.initialEmail);
   final Set<HospService> _services = {};
   final Map<HospService, List<ServiceWorkspace>> _workspaces = {};
   final Map<HospService, String> _selectedWorkspaces = {};
@@ -2326,6 +2679,13 @@ class _AddUserDialogState extends State<_AddUserDialog> {
   String? _error;
 
   String tr(String ar, String en) => widget.isArabic ? ar : en;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = widget.initialService;
+    if (service != null) _toggleService(service, true);
+  }
 
   @override
   void dispose() {
@@ -2508,7 +2868,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
     return Directionality(
       textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: AlertDialog(
-        title: Text(tr('إضافة مستخدم', 'Add user')),
+        title: Text(tr('منح صلاحية خدمة', 'Grant service access')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

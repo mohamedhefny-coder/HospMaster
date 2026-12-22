@@ -93,4 +93,37 @@ void main() {
       hasLength(1),
     );
   });
+
+  test(
+    'invalidates cancelled access without removing other workspace data',
+    () async {
+      await store.putJsonValue(
+        client: client,
+        key: 'service_access',
+        value: {'approved': true},
+      );
+      await store.cacheWorkspaceId(
+        client: client,
+        service: 'general_surgery',
+        workspaceId: 'workspace-1',
+      );
+      await store.cacheWorkspaceId(
+        client: client,
+        service: 'obgyn_clinic',
+        workspaceId: 'workspace-2',
+      );
+
+      await store.invalidateAccess(client: client, service: 'general_surgery');
+
+      expect(store.getJsonValue(client: client, key: 'service_access'), isNull);
+      expect(
+        await store.readWorkspaceId(client: client, service: 'general_surgery'),
+        isNull,
+      );
+      expect(
+        await store.readWorkspaceId(client: client, service: 'obgyn_clinic'),
+        'workspace-2',
+      );
+    },
+  );
 }

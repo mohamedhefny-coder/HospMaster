@@ -4,9 +4,11 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/auth/admin_panel_gate.dart';
+import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/auth/subscriber_gate.dart';
 import 'package:hospmaster/shared/contact_us_page.dart';
 import 'package:hospmaster/shared/install_app_buttons.dart';
+import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/supabase_config.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,6 +33,7 @@ class ModeSelectionPage extends StatefulWidget {
 class _ModeSelectionPageState extends State<ModeSelectionPage>
     with SingleTickerProviderStateMixin {
   bool _opened = false;
+  int _pendingRequests = 0;
   StreamSubscription<AuthState>? _authSub;
   late final AnimationController _entryController;
   late final Animation<double> _entryAnimation;
@@ -52,10 +55,12 @@ class _ModeSelectionPageState extends State<ModeSelectionPage>
       curve: Curves.easeOutCubic,
     );
     _entryController.forward();
+    _loadPendingRequests();
     WidgetsBinding.instance.addPostFrameCallback((_) => _autoOpen());
     if (SurgerySupabaseConfig.isConfigured) {
       _authSub = Supabase.instance.client.auth.onAuthStateChange.listen(
         (state) {
+          _loadPendingRequests();
           if (state.event == AuthChangeEvent.signedIn ||
               state.event == AuthChangeEvent.initialSession) {
             _autoOpen();
@@ -76,6 +81,25 @@ class _ModeSelectionPageState extends State<ModeSelectionPage>
     _entryController.dispose();
     _authSub?.cancel();
     super.dispose();
+  }
+
+  /// Admin only: counts the access requests waiting for review.
+  Future<void> _loadPendingRequests() async {
+    if (!_signedIn || !isAdminUser(Supabase.instance.client.auth.currentUser)) {
+      if (_pendingRequests != 0 && mounted) {
+        setState(() => _pendingRequests = 0);
+      }
+      return;
+    }
+    try {
+      final entries = await ServiceAccessRepository().listAll();
+      final count = entries
+          .where((e) => e.status == AccessStatus.pending && e.service != null)
+          .length;
+      if (mounted) setState(() => _pendingRequests = count);
+    } catch (_) {
+      // The badge stays hidden when the requests cannot be loaded.
+    }
   }
 
   void _autoOpen() {
@@ -226,31 +250,70 @@ class _ModeSelectionPageState extends State<ModeSelectionPage>
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         _SecretTapLogo(
-          onUnlocked: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => AdminPanelGate(isArabic: isArabic),
-            ),
-          ),
-          child: Container(
-            width: compact ? 78 : 118,
-            height: compact ? 78 : 118,
-            padding: const EdgeInsets.all(7),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(compact ? 25 : 35),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF62D4FF).withValues(alpha: 0.35),
-                  blurRadius: 36,
-                  spreadRadius: 2,
+          onUnlocked: () async {
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => AdminPanelGate(isArabic: isArabic),
+              ),
+            );
+            _loadPendingRequests();
+          },
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: compact ? 78 : 118,
+                height: compact ? 78 : 118,
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(compact ? 25 : 35),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.28),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF62D4FF).withValues(alpha: 0.35),
+                      blurRadius: 36,
+                      spreadRadius: 2,
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(compact ? 20 : 28),
-              child: Image.asset('assets/icon/app_icon.png', fit: BoxFit.cover),
-            ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(compact ? 20 : 28),
+                  child: Image.asset(
+                    'assets/icon/app_icon.png',
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+              if (_pendingRequests > 0)
+                PositionedDirectional(
+                  top: -6,
+                  end: -6,
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE53935),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: Text(
+                      _pendingRequests > 99 ? '99+' : '$_pendingRequests',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         SizedBox(height: compact ? 15 : 24),

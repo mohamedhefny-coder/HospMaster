@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:hospmaster/shared/clinical_form_fields.dart';
 import 'package:image_picker/image_picker.dart';
@@ -197,7 +196,8 @@ class _VisitSheetState extends State<_VisitSheet> {
   static const _color = Color(0xFF7C4DFF);
 
   final _complaint = TextEditingController();
-  final _bloodPressure = TextEditingController();
+  final _systolic = TextEditingController();
+  final _diastolic = TextEditingController();
   final _complaintDetails = ComplaintDetailsController();
   final _pulse = TextEditingController();
   final _weight = TextEditingController();
@@ -239,7 +239,8 @@ class _VisitSheetState extends State<_VisitSheet> {
   void dispose() {
     for (final controller in [
       _complaint,
-      _bloodPressure,
+      _systolic,
+      _diastolic,
       _pulse,
       _weight,
       _hemoglobin,
@@ -276,7 +277,7 @@ class _VisitSheetState extends State<_VisitSheet> {
     return _complaintDetails.appendTo(base, isArabic: true);
   }
 
-  String get _bpValue => normalizeBloodPressure(_bloodPressure.text);
+  String get _bpValue => combineBloodPressure(_systolic.text, _diastolic.text);
 
   Future<void> _addComplaint() async {
     final text = (await ObgynPatientFormPage.promptNewComplaint(
@@ -378,21 +379,17 @@ class _VisitSheetState extends State<_VisitSheet> {
     );
   }
 
-  Widget _bpField() => Directionality(
-    textDirection: TextDirection.ltr,
-    child: TextField(
-      controller: _bloodPressure,
-      keyboardType: TextInputType.text,
-      inputFormatters: [
-        BloodPressureInputFormatter(),
-        LengthLimitingTextInputFormatter(7),
-      ],
-      decoration: _decoration('الضغط · BP (120/80)'),
-    ),
+  Widget _bpField() => SplitBloodPressureField(
+    systolic: _systolic,
+    diastolic: _diastolic,
+    isArabic: true,
+    systolicKey: const Key('obgyn-visit-bp-systolic'),
+    diastolicKey: const Key('obgyn-visit-bp-diastolic'),
+    decoration: _decoration('الضغط · BP (mmHg)'),
   );
 
   void _save() {
-    if (!isValidBloodPressure(_bloodPressure.text)) {
+    if (!isValidBloodPressure(_bpValue)) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('اكتب الضغط بالشكل 120/80')));

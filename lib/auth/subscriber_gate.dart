@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:hospmaster/auth/account_page.dart';
 import 'package:hospmaster/auth/service_access.dart';
 import 'package:hospmaster/shared/contact_us_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -25,6 +26,66 @@ String accessErrorMessage(Object error, bool isArabic) {
     }
   }
   final text = error.toString();
+  if (text.contains('Transfer workspace ownership before removing the owner')) {
+    return isArabic
+        ? 'يجب أن ينقل المالك ملكية الكود إلى مشترك آخر قبل تنفيذ الطلب.'
+        : 'The owner must transfer the code to another subscriber before this request can be completed.';
+  }
+  if (text.contains('Account has dependent records or owned storage objects')) {
+    return isArabic
+        ? 'يتعذر الحذف لوجود ملفات أو سجلات مرتبطة بالحساب. أعد تعيين ملكية الملفات عبر واجهة التخزين أو عالج الارتباطات أولًا؛ لم تُحذف البيانات.'
+        : 'Deletion is blocked by owned files or dependent records. Reassign file ownership using the Storage API or resolve dependencies first; no data was deleted.';
+  }
+  if (text.contains('new owner must be an active registered account')) {
+    return isArabic
+        ? 'يجب أن يكون المالك الجديد حسابًا مسجلًا ونشطًا.'
+        : 'The new owner must be an active registered account.';
+  }
+  if (text.contains('already has access to a different code')) {
+    return isArabic
+        ? 'هذا المشترك لديه صلاحية على كود آخر لهذه الخدمة. لا يمكن نقله إلى كودك تلقائيًا.'
+        : 'This subscriber already has access to another code for this service and cannot be moved automatically.';
+  }
+  if (text.contains('Only the workspace owner can add subscribers') ||
+      text.contains('Only the workspace owner can remove subscribers')) {
+    return isArabic
+        ? 'إدارة مشتركي الكود متاحة لمالكه فقط.'
+        : 'Only the code owner can manage its subscribers.';
+  }
+  if (text.contains('Enter a valid email address')) {
+    return isArabic
+        ? 'أدخل بريدًا إلكترونيًا صحيحًا.'
+        : 'Enter a valid email address.';
+  }
+  if (text.contains('Sync pending changes before cancelling')) {
+    return isArabic
+        ? 'زامن التغييرات المعلّقة قبل إلغاء الاشتراك.'
+        : 'Sync pending changes before cancelling the subscription.';
+  }
+  if (text.contains('account_management_requests') ||
+      text.contains('request_account_deletion') ||
+      text.contains('cancel_my_service') ||
+      text.contains('transfer_workspace_owner') ||
+      text.contains('admin_resolve_account_request') ||
+      text.contains('workspace_members')) {
+    return isArabic
+        ? 'ميزة إدارة الحساب غير مفعّلة. شغّل ترحيل 20261221_account_dashboard.sql ثم أعد المحاولة.'
+        : 'Account management is not enabled. Run the 20261221_account_dashboard.sql migration and try again.';
+  }
+  if (text.contains('ensure_admin_service_workspaces') ||
+      text.contains('owner_add_workspace_member') ||
+      text.contains('owner_remove_workspace_member')) {
+    return isArabic
+        ? 'تشغيل الأكواد وإدارة المشتركين غير مفعّل. شغّل supabase/migrations/20261222_manager_service_workspaces.sql في Supabase ثم أعد المحاولة.'
+        : 'Manager codes and subscriber management are not enabled. Run supabase/migrations/20261222_manager_service_workspaces.sql in Supabase and try again.';
+  }
+  if (text.contains('admin_list_users_detailed') ||
+      text.contains('admin_set_suspended') ||
+      text.contains('admin_delete_user')) {
+    return isArabic
+        ? 'ميزة إدارة الحسابات غير مفعلة. شغّل supabase/migrations/20261220_account_controls.sql في Supabase ثم أعد المحاولة.'
+        : 'Account controls are not enabled. Run supabase/migrations/20261220_account_controls.sql in Supabase and try again.';
+  }
   if (text.contains('admin_grant_service') ||
       text.contains('p_display_name') ||
       text.contains('display_name')) {
@@ -337,6 +398,15 @@ class _ServiceRequestPageState extends State<ServiceRequestPage> {
         appBar: AppBar(
           title: Text(tr('خدماتي', 'My services')),
           actions: [
+            IconButton(
+              tooltip: tr('حسابي', 'My account'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AccountPage(isArabic: widget.isArabic),
+                ),
+              ),
+              icon: const Icon(Icons.account_circle_outlined),
+            ),
             IconButton(
               tooltip: tr('تحديث', 'Refresh'),
               onPressed: _busy ? null : _refresh,

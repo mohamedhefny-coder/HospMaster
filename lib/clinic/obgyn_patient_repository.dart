@@ -375,6 +375,11 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
 
 String describeObgynPatientStorageError(Object error) {
   final message = '$error';
+  if ((message.contains('whatsapp') || message.contains('height')) &&
+      message.contains('column')) {
+    return 'حقلا واتساب والطول غير جاهزين. شغّل ملف '
+        'supabase/migrations/20261221_obgyn_contact_height.sql في Supabase ثم أعد المحاولة.';
+  }
   if (message.contains('father_blood_group') && message.contains('column')) {
     return 'حقل فصيلة دم الأب غير جاهز. شغّل ملف '
         'supabase/migrations/20261205_obgyn_father_blood_group.sql في Supabase ثم أعد المحاولة.';

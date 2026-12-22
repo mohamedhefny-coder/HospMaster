@@ -21,12 +21,14 @@ class PlasticSurgeryPhotoComparison {
     required this.createdAt,
     this.beforeImagePath,
     this.afterImagePath,
+    this.visitId,
   });
 
   final String id;
   final DateTime createdAt;
   final String? beforeImagePath;
   final String? afterImagePath;
+  final String? visitId;
 
   factory PlasticSurgeryPhotoComparison.fromJson(Map<String, dynamic> json) =>
       PlasticSurgeryPhotoComparison(
@@ -36,6 +38,7 @@ class PlasticSurgeryPhotoComparison {
             DateTime.fromMillisecondsSinceEpoch(0),
         beforeImagePath: json['before_image_path'] as String?,
         afterImagePath: json['after_image_path'] as String?,
+        visitId: json['visit_id'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -43,6 +46,7 @@ class PlasticSurgeryPhotoComparison {
     'created_at': createdAt.toIso8601String(),
     'before_image_path': beforeImagePath,
     'after_image_path': afterImagePath,
+    if (visitId != null) 'visit_id': visitId,
   };
 
   PlasticSurgeryPhotoComparison copyWith({
@@ -53,6 +57,7 @@ class PlasticSurgeryPhotoComparison {
   }) => PlasticSurgeryPhotoComparison(
     id: id,
     createdAt: createdAt,
+    visitId: visitId,
     beforeImagePath: clearBeforeImage
         ? null
         : beforeImagePath ?? this.beforeImagePath,
@@ -174,19 +179,7 @@ class SpecialtyClinicPatient {
   static double? calculateBmi({
     required String weight,
     required String height,
-  }) {
-    final weightValue = double.tryParse(weight.trim());
-    final heightValue = double.tryParse(height.trim());
-    if (weightValue == null ||
-        heightValue == null ||
-        weightValue <= 0 ||
-        heightValue <= 0) {
-      return null;
-    }
-    final heightInMeters = heightValue / 100;
-    final value = weightValue / (heightInMeters * heightInMeters);
-    return value.isFinite ? value : null;
-  }
+  }) => calculateBodyMassIndex(weight: weight, height: height);
 
   factory SpecialtyClinicPatient.fromJson(Map<String, dynamic> row) {
     final details = row['details'] is Map
@@ -477,6 +470,7 @@ class _SpecialtyClinicPatientFormPageState
   final _severityScore = TextEditingController();
   final _sunExposure = TextEditingController();
   final _familyHistory = TextEditingController();
+  final _pastHistory = TextEditingController();
   bool get _ar => widget.isArabic;
   String tr(String ar, String en) => _ar ? ar : en;
 
@@ -657,6 +651,7 @@ class _SpecialtyClinicPatientFormPageState
       _severityScore,
       _sunExposure,
       _familyHistory,
+      _pastHistory,
     ]) {
       controller.dispose();
     }
@@ -720,6 +715,7 @@ class _SpecialtyClinicPatientFormPageState
             severityScore: _severityScore.text.trim(),
             sunExposure: _sunExposure.text.trim(),
             familyHistory: _familyHistory.text.trim(),
+            pastHistory: _pastHistory.text.trim(),
           )
         : const DermatologyExam(),
   );
@@ -1115,6 +1111,168 @@ class _SpecialtyClinicPatientFormPageState
       ),
     );
   }
+
+  static const _dermatologyAllergyField = 'dermatology_allergies';
+  static const _dermatologyPastHistoryField = 'dermatology_past_history';
+
+  List<String> _splitItems(String text) => [
+    for (final part in text.split(RegExp('[،,]')))
+      if (part.trim().isNotEmpty) part.trim(),
+  ];
+
+  Future<String?> _askNewItem(String title, String label) {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(labelText: label),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (text) => Navigator.of(dialogContext).pop(text),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: Text(tr('إضافة', 'Add')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickDermatologyItems({
+    required String title,
+    required String field,
+    required List<(String, String)> base,
+    required TextEditingController target,
+  }) async {
+    final selected = _splitItems(target.text);
+    void sync() => target.text = selected.join('، ');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final options = <String>{
+            for (final item in base) tr(item.$1, item.$2),
+            ...CustomFieldOptions.instance.of(_dermatologyService, field),
+            ...selected,
+          };
+          return AlertDialog(
+            title: Text(title),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final option in options)
+                            CheckboxListTile(
+                              value: selected.contains(option),
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              title: Text(option),
+                              onChanged: (checked) {
+                                setDialogState(() {
+                                  if (checked ?? false) {
+                                    selected.add(option);
+                                  } else {
+                                    selected.remove(option);
+                                  }
+                                  sync();
+                                });
+                                setState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final value = (await _askNewItem(
+                        tr('إضافة عنصر جديد', 'Add a new item'),
+                        tr('اسم العنصر', 'Item name'),
+                      ))?.trim();
+                      if (value == null || value.isEmpty) return;
+                      setDialogState(() {
+                        if (!selected.contains(value)) selected.add(value);
+                        sync();
+                      });
+                      setState(() {});
+                      try {
+                        await CustomFieldOptions.instance.add(
+                          _dermatologyService,
+                          field,
+                          value,
+                        );
+                        if (context.mounted) setDialogState(() {});
+                      } on Object {
+                        // The item stays selected even if it can't be shared.
+                      }
+                    },
+                    icon: const Icon(Icons.add_rounded),
+                    label: Text(tr('إضافة عنصر جديد', 'Add new item')),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(tr('تم', 'Done')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _dermatologyPicker({
+    required Key fieldKey,
+    required String label,
+    required IconData icon,
+    required String field,
+    required List<(String, String)> base,
+    required TextEditingController target,
+  }) => InkWell(
+    key: fieldKey,
+    onTap: () => _pickDermatologyItems(
+      title: label,
+      field: field,
+      base: base,
+      target: target,
+    ),
+    borderRadius: BorderRadius.circular(14),
+    child: InputDecorator(
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, size: 19, color: _accent),
+        suffixIcon: Icon(Icons.arrow_drop_down_rounded, color: _accent),
+        filled: true,
+        fillColor: const Color(0xFFF7F9FC),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      child: Text(
+        target.text.isEmpty ? tr('اختر', 'Select') : target.text,
+        style: TextStyle(
+          color: target.text.isEmpty ? const Color(0xFF8A96A8) : null,
+        ),
+      ),
+    ),
+  );
 
   Widget _complaintField() {
     if (widget.type != SpecialtyClinicType.dermatology) {
@@ -2006,6 +2164,15 @@ class _SpecialtyClinicPatientFormPageState
         Icons.directions_run_rounded,
       ),
     ],
+    if (widget.type == SpecialtyClinicType.dermatology)
+      _dermatologyPicker(
+        fieldKey: const Key('dermatology-past-history'),
+        label: tr('التاريخ المرضي السابق', 'Past history'),
+        icon: Icons.history_rounded,
+        field: _dermatologyPastHistoryField,
+        base: dermatologyPastHistoryOptions,
+        target: _pastHistory,
+      ),
     if (widget.type == SpecialtyClinicType.internalMedicine ||
         widget.type == SpecialtyClinicType.cardiovascular ||
         widget.type == SpecialtyClinicType.dermatology ||
@@ -2017,14 +2184,23 @@ class _SpecialtyClinicPatientFormPageState
         lines: 2,
       ),
     _pair(
-      _field(
-        _allergies,
-        widget.type == SpecialtyClinicType.nutrition
-            ? tr('الحساسية الغذائية', 'Food allergies')
-            : tr('الحساسية المعروفة', 'Known allergies'),
-        Icons.warning_amber_rounded,
-        lines: 2,
-      ),
+      widget.type == SpecialtyClinicType.dermatology
+          ? _dermatologyPicker(
+              fieldKey: const Key('dermatology-allergies'),
+              label: tr('الحساسية المعروفة', 'Known allergies'),
+              icon: Icons.warning_amber_rounded,
+              field: _dermatologyAllergyField,
+              base: dermatologyAllergyOptions,
+              target: _allergies,
+            )
+          : _field(
+              _allergies,
+              widget.type == SpecialtyClinicType.nutrition
+                  ? tr('الحساسية الغذائية', 'Food allergies')
+                  : tr('الحساسية المعروفة', 'Known allergies'),
+              Icons.warning_amber_rounded,
+              lines: 2,
+            ),
       _field(
         _medications,
         tr('الأدوية الحالية', 'Current medications'),

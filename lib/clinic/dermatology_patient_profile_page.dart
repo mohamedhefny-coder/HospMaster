@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hospmaster/clinic/clinic_contact_actions.dart';
 import 'package:hospmaster/clinic/clinic_patient_repository.dart';
 import 'package:hospmaster/clinic/dermatology_models.dart';
+import 'package:hospmaster/clinic/dermatology_visit_sheet.dart';
 import 'package:hospmaster/clinic/plastic_surgery_photo_gallery.dart';
 import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
 
@@ -289,6 +290,119 @@ class _DermatologyPatientProfilePageState
     );
   }
 
+  String _bmiLabel(double bmi) {
+    if (bmi < 18.5) return tr('نحافة', 'Underweight');
+    if (bmi < 25) return tr('طبيعي', 'Normal');
+    if (bmi < 30) return tr('زيادة وزن', 'Overweight');
+    return tr('سمنة', 'Obese');
+  }
+
+  Future<void> _addVisit() async {
+    final visit = await showModalBottomSheet<DermatologyVisit>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => DermatologyVisitSheet(
+        isArabic: widget.isArabic,
+        initialWeight: _patient.weight,
+        initialHeight: _patient.height,
+      ),
+    );
+    if (visit == null) return;
+    final exam = _patient.dermatology;
+    await _saveExam(exam.copyWith(visits: [...exam.visits, visit]));
+  }
+
+  String _visitTypeLabel(String type) {
+    for (final t in dermatologyVisitTypes) {
+      if (t.$1 == type) return tr(t.$2, t.$3);
+    }
+    return type;
+  }
+
+  Widget _visitCard(DermatologyVisit visit) {
+    final details = <(String, String)>[
+      (tr('الشكوى', 'Complaint'), visit.complaint),
+      (tr('الفحص', 'Findings'), visit.findings),
+      (tr('التشخيص', 'Diagnosis'), visit.diagnosis),
+      (tr('العلاج / الخطة', 'Treatment / plan'), visit.treatment),
+      (tr('ملاحظات', 'Notes'), visit.notes),
+    ];
+    final vitals = [
+      if (visit.bloodPressure.isNotEmpty) 'BP ${visit.bloodPressure}',
+      if (visit.weight.isNotEmpty) '${visit.weight} kg',
+      if (visit.height.isNotEmpty) '${visit.height} cm',
+      if (SpecialtyClinicPatient.calculateBmi(
+            weight: visit.weight,
+            height: visit.height,
+          ) !=
+          null)
+        'BMI ${SpecialtyClinicPatient.calculateBmi(weight: visit.weight, height: visit.height)!.toStringAsFixed(1)}',
+    ].join(' · ');
+    return Container(
+      key: Key('derm-visit-${visit.id}'),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: _accent.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _accent.withValues(alpha: 0.22)),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          title: Text(
+            '${_visitTypeLabel(visit.type)} · ${_date(visit.date)}',
+            style: const TextStyle(
+              color: _ink,
+              fontWeight: FontWeight.w900,
+              fontSize: 14,
+            ),
+          ),
+          subtitle: Text(
+            visit.diagnosis.isNotEmpty
+                ? visit.diagnosis
+                : (visit.complaint.isNotEmpty ? visit.complaint : vitals),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _muted, fontSize: 12),
+          ),
+          children: [
+            if (vitals.isNotEmpty) _row(tr('القياسات', 'Vitals'), vitals),
+            for (final (label, value) in details) _row(label, value),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  tr('صور المقارنة', 'Comparison photos'),
+                  style: const TextStyle(
+                    color: _accent,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ),
+            PlasticSurgeryPhotoGallery(
+              key: ValueKey('derm-visit-gallery-${visit.id}'),
+              service: 'dermatology_clinic',
+              visitId: visit.id,
+              patient: _patient,
+              repository: widget.repository,
+              isArabic: widget.isArabic,
+              onPatientChanged: (updated) {
+                setState(() => _patient = updated);
+                widget.onPatientChanged(updated);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = _patient;
@@ -362,6 +476,18 @@ class _DermatologyPatientProfilePageState
                               ),
                           ],
                         ),
+                      if (p.allergies.isNotEmpty || exam.pastHistory.isNotEmpty)
+                        _card(
+                          Icons.health_and_safety_outlined,
+                          tr('الحساسية والتاريخ المرضي', 'Allergies & history'),
+                          [
+                            _row(tr('الحساسية', 'Allergies'), p.allergies),
+                            _row(
+                              tr('التاريخ المرضي', 'Past history'),
+                              exam.pastHistory,
+                            ),
+                          ],
+                        ),
                       if (p.complaint.isNotEmpty)
                         _card(
                           Icons.chat_bubble_outline_rounded,
@@ -398,6 +524,34 @@ class _DermatologyPatientProfilePageState
                         ),
                     ]),
                     _tab([
+                      _card(
+                        Icons.event_note_rounded,
+                        tr('الزيارات', 'Visits'),
+                        [
+                          for (final visit in exam.visits.reversed)
+                            _visitCard(visit),
+                          if (exam.visits.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                tr('لا توجد زيارات مسجلة.', 'No visits yet.'),
+                                style: const TextStyle(color: _muted),
+                              ),
+                            ),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: FilledButton.icon(
+                              key: const Key('derm-add-visit'),
+                              onPressed: _saving ? null : _addVisit,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _accent,
+                              ),
+                              icon: const Icon(Icons.add_rounded),
+                              label: Text(tr('إضافة زيارة', 'Add visit')),
+                            ),
+                          ),
+                        ],
+                      ),
                       _card(
                         Icons.healing_outlined,
                         tr('الإجراءات والجلسات', 'Procedures & sessions'),
@@ -730,6 +884,12 @@ class _DermatologyPatientProfilePageState
         (Icons.height_rounded, tr('الطول', 'Height'), '${p.height} cm'),
       if (p.waist.isNotEmpty)
         (Icons.straighten_rounded, tr('الخصر', 'Waist'), '${p.waist} cm'),
+      if (p.bmi != null)
+        (
+          Icons.speed_rounded,
+          'BMI · ${_bmiLabel(p.bmi!)}',
+          p.bmi!.toStringAsFixed(1),
+        ),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
     return Container(

@@ -246,6 +246,79 @@ void main() {
     expect(find.text('عيادة د. أحمد'), findsNWidgets(2));
   });
 
+  testWidgets('each newer specialty clinic opens the clinic manager', (
+    tester,
+  ) async {
+    for (final service in [
+      HospService.plasticSurgeryClinic,
+      HospService.cardiovascularClinic,
+      HospService.dermatologyClinic,
+      HospService.neurosurgeryClinic,
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(service.key),
+          home: HospitalDashboard(isGuest: true, services: {service}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('إدارة العيادات'), findsOneWidget);
+      await tester.tap(find.text('إدارة العيادات'));
+      await tester.pumpAndSettle();
+      expect(find.text(service.arabicName), findsOneWidget);
+    }
+  });
+
+  testWidgets('dermatology hides statistics and revenue without permission', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HospitalDashboard(
+          services: {HospService.dermatologyClinic},
+          accountsPermissionLoader: (_) async => false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إدارة العيادات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('عيادة الجلدية'));
+    await tester.pumpAndSettle();
+    expect(find.text('ملفات المرضى'), findsOneWidget);
+    expect(find.text('الإحصائيات'), findsNothing);
+    expect(find.text('الإيرادات'), findsNothing);
+  });
+
+  testWidgets('clinic stays closed when permission verification fails', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HospitalDashboard(
+          services: {HospService.dermatologyClinic},
+          accountsPermissionLoader: (_) async => throw StateError('offline'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إدارة العيادات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('عيادة الجلدية'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('تعذر التحقق من صلاحيات الإحصائيات والإيرادات.'),
+      findsOneWidget,
+    );
+    expect(find.text('ملفات المرضى'), findsNothing);
+  });
+
   testWidgets('clinic manager lists all three specialty clinics', (
     tester,
   ) async {

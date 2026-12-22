@@ -87,7 +87,8 @@ class _DocumentSheetState extends State<_DocumentSheet> {
 
   Future<void> _sendWhatsApp(Uint8List bytes) async {
     final patient = widget.patient;
-    if (patient.phone.trim().isEmpty) {
+    final number = patient.whatsappNumber.trim();
+    if (number.isEmpty) {
       _snack('لا يوجد رقم واتساب مسجل لهذه المريضة');
       return;
     }
@@ -105,13 +106,13 @@ class _DocumentSheetState extends State<_DocumentSheet> {
         if (!mounted) return;
         await openWhatsApp(
           context,
-          patient.phone,
+          number,
           message: '${widget.whatsAppMessage}\n$url\n(الرابط صالح لمدة 7 أيام)',
         );
       } else {
         // Without storage there is no link to send, so share the file itself.
         await _share(bytes);
-        if (mounted) await openWhatsApp(context, patient.phone);
+        if (mounted) await openWhatsApp(context, number);
       }
     } on Exception catch (error) {
       if (mounted) _snack(describeObgynPatientStorageError(error));
@@ -201,9 +202,9 @@ class _DocumentSheetState extends State<_DocumentSheet> {
                     icon: Icons.chat_rounded,
                     color: _green,
                     title: 'إرسال على واتساب',
-                    subtitle: widget.patient.phone.trim().isEmpty
+                    subtitle: widget.patient.whatsappNumber.trim().isEmpty
                         ? 'لا يوجد رقم مسجل'
-                        : 'يُرسل رابط الملف إلى ${widget.patient.phone}',
+                        : 'يُرسل رابط الملف إلى ${widget.patient.whatsappNumber}',
                     busy: _sending,
                     onTap: _sending ? null : () => _sendWhatsApp(bytes),
                   ),

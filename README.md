@@ -79,6 +79,16 @@ after `20261209_add_clinic_specialties.sql`.
 Without these values, the surgery waiting-list card displays an explicit setup
 message and does not attempt a connection.
 
+#### OB/GYN patient intake
+
+Run [`20261221_obgyn_contact_height.sql`](supabase/migrations/20261221_obgyn_contact_height.sql)
+after the existing OB/GYN patient migrations. The intake form stores a
+separate WhatsApp number and height, calculates BMI from current weight and
+height, and treats antenatal visits as pregnant while retaining previously
+recorded pregnancies. Records without a WhatsApp value use the phone number.
+Drug and surgical-history suggestions use the existing workspace-scoped
+`custom_field_options` storage. Guest-mode suggestions are temporary.
+
 #### Patient records (general and oncology surgery)
 
 Patients added from the surgery departments are stored in Supabase. Run these
@@ -134,6 +144,44 @@ approves them. Run, in the SQL editor:
    Existing subscribers and records stay together in a legacy workspace. Run
    this after all preceding SQL migrations in `supabase/migrations`, and before
    deploying the updated app.
+7. [`20261205_named_service_workspaces.sql`](supabase/migrations/20261205_named_service_workspaces.sql)
+   adds named workspaces and the admin grant/approval functions.
+8. [`20261220_account_controls.sql`](supabase/migrations/20261220_account_controls.sql)
+   adds the detailed user directory and account suspension and deletion.
+   The admin panel reports an error if its directory cannot be loaded.
+9. Run [`20261220_service_request_details.sql`](supabase/migrations/20261220_service_request_details.sql)
+   and [`20261215_workspace_member_permissions.sql`](supabase/migrations/20261215_workspace_member_permissions.sql),
+   then [`20261221_account_dashboard.sql`](supabase/migrations/20261221_account_dashboard.sql).
+   The last migration records workspace ownership and enables account requests.
+
+The admin panel lists registered accounts even without service access and
+supports searching by name, email, phone, service, or workspace code. Filter
+accounts by status, grant services from a user or service, and review or revoke
+access from the service list. Granting access by email pre-approves the
+address; it does not create an authentication account. Reassigning an existing
+approved service replaces its workspace after confirmation.
+
+The account dashboard shows each approved service, workspace code, approval
+date, and subscribers. The first approved member owns a code; existing codes
+are assigned to the earliest recorded approval (or request when no approval
+date exists). Owners may transfer ownership to another active registered
+subscriber and control visibility of the Statistics and Revenue pages.
+These controls hide application pages, not the underlying patient records:
+anyone allowed to read those records may derive statistics from them.
+Permission changes take effect when the recipient next opens the clinic.
+
+Non-owners may cancel their own subscription after syncing pending local
+changes; they are signed out afterward to refresh access. Owners submit a
+cancellation request to the admin instead. Account deletion always requires
+an admin's approval under **Account requests**. Before an owner can leave a
+workspace with other subscribers, the owner must transfer ownership. Account
+deletion removes the account and its access, but does not delete shared
+clinical records. Cached offline access on other devices may remain available
+until its existing expiry or a successful access refresh.
+Supabase may refuse deletion when the account owns Storage objects or other
+dependent records. The request remains pending; an administrator must reassign
+the objects through the Storage API or resolve the dependency before retrying.
+Do not delete shared files or modify Storage metadata directly.
 
 Create the first admin by flagging an existing account:
 

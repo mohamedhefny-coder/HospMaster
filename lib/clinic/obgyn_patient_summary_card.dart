@@ -167,9 +167,14 @@ class ObgynPatientSummaryCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(child: _tags(status, age, edd)),
-        if (patient.phone.trim().isNotEmpty) ...[
+        if (patient.phone.trim().isNotEmpty ||
+            patient.whatsappNumber.trim().isNotEmpty) ...[
           const SizedBox(width: 8),
-          ClinicContactButtons(phone: patient.phone, size: 38),
+          ClinicContactButtons(
+            phone: patient.phone,
+            whatsApp: patient.whatsappNumber,
+            size: 38,
+          ),
         ],
       ],
     );

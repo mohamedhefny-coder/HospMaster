@@ -17,8 +17,10 @@ class PlasticSurgeryPhotoGallery extends StatefulWidget {
     required this.isArabic,
     required this.onPatientChanged,
     this.service = 'plastic_surgery_clinic',
+    this.visitId,
   });
 
+  final String? visitId;
   final String service;
   final SpecialtyClinicPatient patient;
   final ClinicPatientRepository repository;
@@ -43,6 +45,11 @@ class _PlasticSurgeryPhotoGalleryState
     super.didUpdateWidget(oldWidget);
     if (oldWidget.patient != widget.patient) _patient = widget.patient;
   }
+
+  List<PlasticSurgeryPhotoComparison> get _scoped => [
+    for (final c in _patient.photoComparisons)
+      if (c.visitId == widget.visitId) c,
+  ];
 
   Future<Uint8List> _loadPhoto(String path) => _photoLoads.putIfAbsent(
     path,
@@ -80,6 +87,8 @@ class _PlasticSurgeryPhotoGalleryState
     'details': {
       ...patient.toJson(),
       'photo_comparisons': [
+        for (final c in patient.photoComparisons)
+          if (c.visitId != widget.visitId) c.toJson(),
         for (final comparison in comparisons) comparison.toJson(),
       ],
     },
@@ -139,10 +148,11 @@ class _PlasticSurgeryPhotoGalleryState
       final comparison = PlasticSurgeryPhotoComparison(
         id: now.microsecondsSinceEpoch.toString(),
         createdAt: now,
+        visitId: widget.visitId,
       );
       uploadedPath = await _uploadPhoto(file, comparison, 'before');
       final updated = _withComparisons(_patient, [
-        ..._patient.photoComparisons,
+        ..._scoped,
         comparison.copyWith(beforeImagePath: uploadedPath),
       ]);
       final saved = await _save(updated);
@@ -182,7 +192,7 @@ class _PlasticSurgeryPhotoGalleryState
       );
       final updated = _withComparisons(
         _patient,
-        _patient.photoComparisons
+        _scoped
             .map((item) => item.id == comparison.id ? updatedComparison : item)
             .toList(),
       );
@@ -246,9 +256,7 @@ class _PlasticSurgeryPhotoGalleryState
     try {
       final updated = _withComparisons(
         _patient,
-        _patient.photoComparisons
-            .where((item) => item.id != comparison.id)
-            .toList(),
+        _scoped.where((item) => item.id != comparison.id).toList(),
       );
       final saved = await _save(updated);
       _applyPatient(saved);
@@ -387,7 +395,7 @@ class _PlasticSurgeryPhotoGalleryState
               ),
             ],
           ),
-          if (_patient.photoComparisons.isEmpty) ...[
+          if (_scoped.isEmpty) ...[
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
@@ -425,8 +433,8 @@ class _PlasticSurgeryPhotoGalleryState
               ),
             ),
           ],
-          for (var index = 0; index < _patient.photoComparisons.length; index++)
-            _comparisonCard(_patient.photoComparisons[index], index),
+          for (var index = 0; index < _scoped.length; index++)
+            _comparisonCard(_scoped[index], index),
         ],
       ),
     );

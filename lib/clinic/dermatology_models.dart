@@ -47,6 +47,132 @@ const dermatologySeverityScales = <(String, String)>[
   ('DLQI', 'DLQI · جودة الحياة'),
 ];
 
+const dermatologyAllergyOptions = <(String, String)>[
+  ('البنسلين', 'Penicillin'),
+  ('السلفا', 'Sulfa drugs'),
+  ('الأسبرين', 'Aspirin'),
+  ('مضادات الالتهاب (NSAIDs)', 'NSAIDs'),
+  ('المضادات الحيوية', 'Antibiotics'),
+  ('أدوية التخدير الموضعي', 'Local anesthetics'),
+  ('اليود', 'Iodine'),
+  ('النيكل', 'Nickel'),
+  ('اللاتكس (المطاط)', 'Latex'),
+  ('العطور ومواد التجميل', 'Fragrance / cosmetics'),
+  ('الأصباغ (PPD / الحنة السوداء)', 'Hair dye (PPD)'),
+  ('المنظفات والصابون', 'Detergents / soap'),
+  ('الشمس (حساسية ضوئية)', 'Sun (photosensitivity)'),
+  ('البرد', 'Cold'),
+  ('الغبار', 'Dust'),
+  ('عث الغبار', 'Dust mites'),
+  ('حبوب اللقاح', 'Pollen'),
+  ('العفن', 'Mold'),
+  ('وبر الحيوانات', 'Pet dander'),
+  ('لسعات الحشرات', 'Insect stings'),
+  ('البيض', 'Eggs'),
+  ('الحليب', 'Milk'),
+  ('القمح (الجلوتين)', 'Wheat (gluten)'),
+  ('المكسرات', 'Nuts'),
+  ('الفول السوداني', 'Peanuts'),
+  ('الأسماك', 'Fish'),
+  ('المأكولات البحرية (القشريات)', 'Shellfish'),
+  ('الفراولة', 'Strawberries'),
+  ('الصويا', 'Soy'),
+  ('السمسم', 'Sesame'),
+  ('المواد الحافظة والملونات', 'Preservatives / food dyes'),
+];
+
+const dermatologyPastHistoryOptions = <(String, String)>[
+  ('السكري', 'Diabetes'),
+  ('ارتفاع ضغط الدم', 'Hypertension'),
+  ('أمراض القلب', 'Heart disease'),
+  ('الربو', 'Asthma'),
+  ('أمراض الغدة الدرقية', 'Thyroid disease'),
+  ('أمراض الكبد', 'Liver disease'),
+  ('أمراض الكلى', 'Kidney disease'),
+  ('أمراض المناعة الذاتية', 'Autoimmune disease'),
+  ('تكيس المبايض', 'PCOS'),
+  ('فقر الدم', 'Anemia'),
+  ('الصدفية', 'Psoriasis'),
+  ('الإكزيما', 'Eczema'),
+  ('حب الشباب', 'Acne'),
+  ('الصلع الوراثي / تساقط الشعر', 'Hair loss'),
+  ('البهاق', 'Vitiligo'),
+  ('سرطان الجلد', 'Skin cancer'),
+  ('عمليات جراحية سابقة', 'Previous surgeries'),
+  ('عمليات تجميل أو ليزر سابقة', 'Previous cosmetic / laser procedures'),
+  ('استخدام الكورتيزون', 'Steroid use'),
+  ('استخدام الإيزوتريتينوين (روكاتين)', 'Isotretinoin use'),
+  ('الحمل / الرضاعة', 'Pregnancy / breastfeeding'),
+  ('التدخين', 'Smoking'),
+];
+
+const dermatologyVisitTypes = <(String, String, String)>[
+  ('exam', 'كشف', 'Examination'),
+  ('follow_up', 'متابعة', 'Follow-up'),
+  ('other', 'أخرى', 'Other'),
+];
+
+class DermatologyVisit {
+  const DermatologyVisit({
+    required this.id,
+    required this.date,
+    this.type = 'exam',
+    this.complaint = '',
+    this.findings = '',
+    this.diagnosis = '',
+    this.treatment = '',
+    this.weight = '',
+    this.height = '',
+    this.bloodPressure = '',
+    this.notes = '',
+  });
+
+  final String id;
+  final DateTime date;
+  final String type;
+  final String complaint;
+  final String findings;
+  final String diagnosis;
+  final String treatment;
+  final String weight;
+  final String height;
+  final String bloodPressure;
+  final String notes;
+
+  factory DermatologyVisit.fromJson(Map<String, dynamic> json) {
+    String s(String key) => json[key]?.toString() ?? '';
+    final date =
+        DateTime.tryParse(s('date')) ?? DateTime.fromMillisecondsSinceEpoch(0);
+    return DermatologyVisit(
+      id: s('id').isEmpty ? date.microsecondsSinceEpoch.toString() : s('id'),
+      date: date,
+      type: s('type').isEmpty ? 'exam' : s('type'),
+      complaint: s('complaint'),
+      findings: s('findings'),
+      diagnosis: s('diagnosis'),
+      treatment: s('treatment'),
+      weight: s('weight'),
+      height: s('height'),
+      bloodPressure: s('blood_pressure'),
+      notes: s('notes'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'date': date.toIso8601String(),
+    'type': type,
+    'complaint': complaint,
+    'findings': findings,
+    'diagnosis': diagnosis,
+    'treatment': treatment,
+    'weight': weight,
+    'height': height,
+    'blood_pressure': bloodPressure,
+    'notes': notes,
+  };
+}
+
 class DermatologyProcedure {
   const DermatologyProcedure({
     required this.name,
@@ -127,8 +253,10 @@ class DermatologyExam {
     this.severityScore = '',
     this.sunExposure = '',
     this.familyHistory = '',
+    this.pastHistory = '',
     this.procedures = const [],
     this.prescriptions = const [],
+    this.visits = const [],
   });
 
   final String skinType;
@@ -141,8 +269,10 @@ class DermatologyExam {
   final String severityScore;
   final String sunExposure;
   final String familyHistory;
+  final String pastHistory;
   final List<DermatologyProcedure> procedures;
   final List<DermatologyPrescriptionItem> prescriptions;
+  final List<DermatologyVisit> visits;
 
   bool get hasFindings =>
       skinType.isNotEmpty ||
@@ -153,11 +283,13 @@ class DermatologyExam {
       lesionDistribution.isNotEmpty ||
       severityScore.isNotEmpty ||
       sunExposure.isNotEmpty ||
-      familyHistory.isNotEmpty;
+      familyHistory.isNotEmpty ||
+      pastHistory.isNotEmpty;
 
   DermatologyExam copyWith({
     List<DermatologyProcedure>? procedures,
     List<DermatologyPrescriptionItem>? prescriptions,
+    List<DermatologyVisit>? visits,
   }) => DermatologyExam(
     skinType: skinType,
     bodyAreas: bodyAreas,
@@ -169,8 +301,10 @@ class DermatologyExam {
     severityScore: severityScore,
     sunExposure: sunExposure,
     familyHistory: familyHistory,
+    pastHistory: pastHistory,
     procedures: procedures ?? this.procedures,
     prescriptions: prescriptions ?? this.prescriptions,
+    visits: visits ?? this.visits,
   );
 
   factory DermatologyExam.fromJson(Object? source) {
@@ -189,6 +323,14 @@ class DermatologyExam {
       severityScore: json['severity_score'] as String? ?? '',
       sunExposure: json['sun_exposure'] as String? ?? '',
       familyHistory: json['family_history'] as String? ?? '',
+      pastHistory: json['past_history'] as String? ?? '',
+      visits: (json['visits'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (item) =>
+                DermatologyVisit.fromJson(Map<String, dynamic>.from(item)),
+          )
+          .toList(),
       procedures: (json['procedures'] as List? ?? const [])
           .whereType<Map>()
           .map(
@@ -218,6 +360,8 @@ class DermatologyExam {
     'severity_score': severityScore,
     'sun_exposure': sunExposure,
     'family_history': familyHistory,
+    'past_history': pastHistory,
+    'visits': [for (final item in visits) item.toJson()],
     'procedures': [for (final item in procedures) item.toJson()],
     'prescriptions': [for (final item in prescriptions) item.toJson()],
   };

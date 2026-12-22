@@ -273,6 +273,8 @@ Future<Uint8List> buildObgynReportPdf({
           ('الاسم', _text(patient.name)),
           ('العمر', _text(patient.age)),
           ('الهاتف', _text(patient.phone)),
+          if (patient.whatsappNumber.trim().isNotEmpty)
+            ('واتساب', patient.whatsappNumber),
           if (patient.address.isNotEmpty) ('العنوان', _text(patient.address)),
           ('فصيلة الدم', _text(patient.bloodGroup)),
           ('تاريخ الملف', _date(patient.createdAt)),
@@ -295,6 +297,9 @@ Future<Uint8List> buildObgynReportPdf({
         _facts([
           ('ضغط الدم', _text(patient.bp)),
           ('الوزن (كجم)', _text(patient.weight)),
+          if (patient.height.isNotEmpty) ('الطول (سم)', patient.height),
+          if (patient.bmi case final bmi?)
+            ('BMI (الوزن الحالي)', bmi.toStringAsFixed(1)),
           ('الهيموجلوبين', _text(patient.hemoglobin)),
         ]),
         if (patient.history.isNotEmpty ||

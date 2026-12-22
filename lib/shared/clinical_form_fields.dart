@@ -43,6 +43,89 @@ bool isValidBloodPressure(String value) {
 String normalizeBloodPressure(String value) =>
     value.trim().replaceAll(RegExp(r'\s+'), '');
 
+String combineBloodPressure(String systolic, String diastolic) {
+  final first = systolic.trim();
+  final second = diastolic.trim();
+  return first.isEmpty && second.isEmpty ? '' : '$first/$second';
+}
+
+double? calculateBodyMassIndex({
+  required String weight,
+  required String height,
+}) {
+  final weightValue = double.tryParse(weight.trim());
+  final heightValue = double.tryParse(height.trim());
+  if (weightValue == null ||
+      heightValue == null ||
+      !weightValue.isFinite ||
+      !heightValue.isFinite ||
+      weightValue <= 0 ||
+      heightValue <= 0) {
+    return null;
+  }
+  final heightInMeters = heightValue / 100;
+  final value = weightValue / (heightInMeters * heightInMeters);
+  return value.isFinite ? value : null;
+}
+
+class SplitBloodPressureField extends StatelessWidget {
+  const SplitBloodPressureField({
+    super.key,
+    required this.systolic,
+    required this.diastolic,
+    required this.isArabic,
+    required this.decoration,
+    this.systolicKey,
+    this.diastolicKey,
+  });
+
+  final TextEditingController systolic;
+  final TextEditingController diastolic;
+  final bool isArabic;
+  final InputDecoration decoration;
+  final Key? systolicKey;
+  final Key? diastolicKey;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget part(TextEditingController controller, String label, Key? key) =>
+        Expanded(
+          child: TextField(
+            key: key,
+            controller: controller,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(3),
+            ],
+            decoration: InputDecoration(
+              hintText: label,
+              labelText: label,
+              isDense: true,
+              border: InputBorder.none,
+            ),
+          ),
+        );
+    return InputDecorator(
+      decoration: decoration,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            part(systolic, isArabic ? 'الانقباضي' : 'Systolic', systolicKey),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6),
+              child: Text('/', style: TextStyle(fontSize: 22)),
+            ),
+            part(diastolic, isArabic ? 'الانبساطي' : 'Diastolic', diastolicKey),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class ComplaintDetailsController extends ChangeNotifier {
   String onset = '';
   String course = '';

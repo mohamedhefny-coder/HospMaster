@@ -146,6 +146,7 @@ class HospitalDashboard extends StatefulWidget {
     this.isGuest = false,
     this.services,
     this.obgynPatientRepository,
+    this.accountsPermissionLoader,
   });
 
   final bool isGuest;
@@ -154,6 +155,7 @@ class HospitalDashboard extends StatefulWidget {
   /// (guest mode).
   final Set<HospService>? services;
   final ObgynPatientRepository? obgynPatientRepository;
+  final Future<bool> Function(HospService service)? accountsPermissionLoader;
 
   @override
   State<HospitalDashboard> createState() => _HospitalDashboardState();
@@ -215,6 +217,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   bool _pediatricUpcomingOnly = false;
   bool _canViewPediatricAccounts = true;
   bool _canViewObgynAccounts = true;
+  bool _canViewDermatologyAccounts = true;
   String _pediatricPatientSearch = '';
   final TextEditingController _pediatricPatientSearchController =
       TextEditingController();
@@ -247,11 +250,37 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       _can(HospService.pediatricsClinic) ||
       _can(HospService.bariatricSurgeryClinic) ||
       _can(HospService.internalMedicineClinic) ||
-      _can(HospService.nutritionClinic);
+      _can(HospService.nutritionClinic) ||
+      _can(HospService.plasticSurgeryClinic) ||
+      _can(HospService.cardiovascularClinic) ||
+      _can(HospService.dermatologyClinic) ||
+      _can(HospService.neurosurgeryClinic);
   bool get _canMedicalParameters =>
       widget.services == null || isCurrentUserAdmin();
   String tr(String ar, String en) => _isArabic ? ar : en;
   TextDirection get _direction => _rtl ? TextDirection.rtl : TextDirection.ltr;
+
+  Future<bool?> _accountsPermission(HospService service) async {
+    if (widget.isGuest) return true;
+    try {
+      return await (widget.accountsPermissionLoader?.call(service) ??
+          ServiceAccessRepository().canViewAccounts(service.key));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr(
+                'تعذر التحقق من صلاحيات الإحصائيات والإيرادات.',
+                'Could not verify statistics and revenue permissions.',
+              ),
+            ),
+          ),
+        );
+      }
+      return null;
+    }
+  }
 
   @override
   void initState() {
@@ -1588,7 +1617,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     }
 
     final patient = await navigator.push<ClinicPatient>(
-      MaterialPageRoute(builder: (_) => const ObgynPatientFormPage()),
+      MaterialPageRoute(
+        builder: (_) => ObgynPatientFormPage(isGuest: widget.isGuest),
+      ),
     );
     if (patient == null || !mounted) return;
 
@@ -1720,9 +1751,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   colors: const [Color(0xFFD6457F), Color(0xFF9B2C62)],
                   onTap: () async {
                     if (await _ensureDoctorName() && mounted) {
-                      final canViewAccounts = await ServiceAccessRepository()
-                          .canViewAccounts(HospService.obgynClinic.key);
-                      if (!mounted) return;
+                      final canViewAccounts = await _accountsPermission(
+                        HospService.obgynClinic,
+                      );
+                      if (!mounted || canViewAccounts == null) return;
                       setState(() {
                         _canViewObgynAccounts = canViewAccounts;
                         _openClinic = ClinicKind.obgyn;
@@ -1757,9 +1789,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                   colors: const [Color(0xFF29A3F0), Color(0xFF0F5FA8)],
                   onTap: () async {
                     if (await _ensureDoctorName() && mounted) {
-                      final canViewAccounts = await ServiceAccessRepository()
-                          .canViewAccounts(HospService.pediatricsClinic.key);
-                      if (!mounted) return;
+                      final canViewAccounts = await _accountsPermission(
+                        HospService.pediatricsClinic,
+                      );
+                      if (!mounted || canViewAccounts == null) return;
                       setState(() {
                         _canViewPediatricAccounts = canViewAccounts;
                         _openClinic = ClinicKind.pediatrics;
@@ -1858,11 +1891,16 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       colors: colors,
       onTap: () async {
         if (await _ensureDoctorName() && mounted) {
+          final canViewAccounts = kind == ClinicKind.dermatology
+              ? await _accountsPermission(service)
+              : true;
+          if (!mounted || canViewAccounts == null) return;
           setState(() {
             _openClinic = kind;
             _specialtyPatientSearch = '';
             _specialtyPatientSearchController.clear();
             if (kind == ClinicKind.dermatology) {
+              _canViewDermatologyAccounts = canViewAccounts;
               _dermatologyView = DermatologyView.all;
               _dermatologyMainTab = DermatologyMainTab.cases;
             }
@@ -2413,61 +2451,66 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 child: Row(
                   children: [
                     for (final (tab, icon, label, arabicLabel) in mainTabs)
-                      Expanded(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () =>
-                              setState(() => _dermatologyMainTab = tab),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 3,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _dermatologyMainTab == tab
-                                  ? Colors.white
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Column(
-                              children: [
-                                Icon(
-                                  icon,
-                                  size: 19,
-                                  color: _dermatologyMainTab == tab
-                                      ? accent
-                                      : Colors.white,
-                                ),
-                                const SizedBox(height: 3),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    _isArabic ? arabicLabel : label,
-                                    maxLines: 1,
-                                    style: TextStyle(
-                                      color: _dermatologyMainTab == tab
-                                          ? const Color(0xFF315D50)
-                                          : Colors.white,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
+                      if (_canViewDermatologyAccounts ||
+                          (tab != DermatologyMainTab.statistics &&
+                              tab != DermatologyMainTab.revenue))
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () =>
+                                setState(() => _dermatologyMainTab = tab),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _dermatologyMainTab == tab
+                                    ? Colors.white
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Column(
+                                children: [
+                                  Icon(
+                                    icon,
+                                    size: 19,
+                                    color: _dermatologyMainTab == tab
+                                        ? accent
+                                        : Colors.white,
+                                  ),
+                                  const SizedBox(height: 3),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      _isArabic ? arabicLabel : label,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        color: _dermatologyMainTab == tab
+                                            ? const Color(0xFF315D50)
+                                            : Colors.white,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
                   ],
                 ),
               ),
             ],
           ),
         ),
-        if (_dermatologyMainTab == DermatologyMainTab.statistics)
+        if (_canViewDermatologyAccounts &&
+            _dermatologyMainTab == DermatologyMainTab.statistics)
           DermatologyAccountsView(patients: allPatients, isArabic: _isArabic)
-        else if (_dermatologyMainTab == DermatologyMainTab.revenue)
+        else if (_canViewDermatologyAccounts &&
+            _dermatologyMainTab == DermatologyMainTab.revenue)
           DermatologyRevenueView(patients: allPatients, isArabic: _isArabic)
         else ...[
           TextField(
@@ -3911,7 +3954,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         .where(
           (patient) =>
               patient.name.toLowerCase().contains(query) ||
-              patient.phone.toLowerCase().contains(query),
+              patient.phone.toLowerCase().contains(query) ||
+              patient.whatsappNumber.toLowerCase().contains(query),
         )
         .toList();
   }

@@ -409,6 +409,16 @@ class OfflineSyncStore with WidgetsBindingObserver {
     );
   }
 
+  Future<void> invalidateAccess({
+    required SupabaseClient client,
+    required String service,
+  }) async {
+    final ownerId = _ownerId(client);
+    await _box.delete('value:$ownerId:service_access');
+    await _box.delete('workspace:$ownerId:$service');
+    _recentWorkspaceChecks.remove('$ownerId:$service');
+  }
+
   Future<void> putJsonValue({
     required SupabaseClient client,
     required String key,

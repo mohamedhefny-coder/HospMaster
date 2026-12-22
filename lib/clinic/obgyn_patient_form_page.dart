@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/clinic/obgyn_followup_forms.dart';
@@ -22,6 +20,7 @@ class ClinicPatient {
     DateTime? createdAt,
     this.age = '',
     this.phone = '',
+    this.whatsapp,
     this.address = '',
     this.bloodGroup = '',
     this.fatherBloodGroup = '',
@@ -30,10 +29,11 @@ class ClinicPatient {
     this.gravida = 0,
     this.para = 0,
     this.abortions = 0,
-    this.pregnant = false,
+    bool pregnant = false,
     this.lmp,
     this.bp = '',
     this.weight = '',
+    this.height = '',
     this.hemoglobin = '',
     this.history = const [],
     this.drugHistory = '',
@@ -41,13 +41,15 @@ class ClinicPatient {
     this.notes = '',
     this.images = const [],
     this.intake,
-  }) : createdAt = createdAt ?? DateTime.now();
+  }) : createdAt = createdAt ?? DateTime.now(),
+       pregnant = pregnant || visitType == 'Antenatal';
 
   final String? id;
   final String name;
   final DateTime createdAt;
   final String age;
   final String phone;
+  final String? whatsapp;
   final String address;
   final String bloodGroup;
   final String fatherBloodGroup;
@@ -60,6 +62,7 @@ class ClinicPatient {
   final DateTime? lmp;
   final String bp;
   final String weight;
+  final String height;
   final String hemoglobin;
   final List<String> history;
   final String drugHistory;
@@ -73,6 +76,11 @@ class ClinicPatient {
   final ObgynIntake? intake;
 
   DateTime? get edd => lmp?.add(const Duration(days: 280));
+  String get whatsappNumber => whatsapp ?? phone;
+  double? get bmi => calculateBodyMassIndex(
+    weight: weight.replaceAll(',', '.'),
+    height: height.replaceAll(',', '.'),
+  );
 
   bool? get mayNeedRhInjection {
     if (bloodGroup.isEmpty || fatherBloodGroup.isEmpty) return null;
@@ -85,6 +93,7 @@ class ClinicPatient {
     createdAt: createdAt,
     age: age,
     phone: phone,
+    whatsapp: whatsapp,
     address: address,
     bloodGroup: bloodGroup,
     fatherBloodGroup: fatherBloodGroup,
@@ -97,6 +106,7 @@ class ClinicPatient {
     lmp: lmp,
     bp: bp,
     weight: weight,
+    height: height,
     hemoglobin: hemoglobin,
     history: history,
     drugHistory: drugHistory,
@@ -117,6 +127,7 @@ class ClinicPatient {
           : DateTime.now(),
       age: json['age'] as String? ?? '',
       phone: json['phone'] as String? ?? '',
+      whatsapp: json['whatsapp'] as String?,
       address: json['address'] as String? ?? '',
       bloodGroup: json['blood_group'] as String? ?? '',
       fatherBloodGroup: json['father_blood_group'] as String? ?? '',
@@ -129,6 +140,7 @@ class ClinicPatient {
       lmp: rawLmp is String ? DateTime.tryParse(rawLmp) : null,
       bp: json['bp'] as String? ?? '',
       weight: json['weight'] as String? ?? '',
+      height: json['height'] as String? ?? '',
       hemoglobin: json['hemoglobin'] as String? ?? '',
       history: rawHistory is List
           ? rawHistory.whereType<String>().toList()
@@ -146,6 +158,7 @@ class ClinicPatient {
     'patient_name': name,
     'age': age,
     'phone': phone,
+    if (whatsapp != null) 'whatsapp': whatsapp,
     // Sent only when filled so saving works before the address migration.
     if (address.isNotEmpty) 'address': address,
     'blood_group': bloodGroup,
@@ -160,6 +173,7 @@ class ClinicPatient {
     'lmp': lmp?.toIso8601String().split('T').first,
     'bp': bp,
     'weight': weight,
+    'height': height,
     'hemoglobin': hemoglobin,
     'history': history,
     'drug_history': drugHistory,
@@ -249,9 +263,14 @@ class _AddObgynComplaintDialogState extends State<_AddObgynComplaintDialog> {
 /// Full-screen intake form for a new Obstetrics & Gynecology patient.
 /// Pops with a [ClinicPatient] when saved.
 class ObgynPatientFormPage extends StatefulWidget {
-  const ObgynPatientFormPage({super.key, this.isArabic = true});
+  const ObgynPatientFormPage({
+    super.key,
+    this.isArabic = true,
+    this.isGuest = false,
+  });
 
   final bool isArabic;
+  final bool isGuest;
 
   /// Complaint presets per visit type, shared with the follow-up visit sheet.
   static const complaintsByVisit =
@@ -379,17 +398,28 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     ('قيصرية سابقة', 'Previous C-section'),
   ];
 
+  static const _operativeItems = <(String, String)>[
+    ('قيصرية سابقة', 'Previous C-section'),
+    ('منظار بطني', 'Laparoscopy'),
+    ('استئصال ورم ليفي', 'Myomectomy'),
+    ('استئصال الرحم', 'Hysterectomy'),
+    ('استئصال المبيض', 'Oophorectomy'),
+  ];
+
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _age = TextEditingController();
   final _phone = TextEditingController();
+  final _whatsapp = TextEditingController();
   final _address = TextEditingController();
   final _complaint = TextEditingController();
-  final _bloodPressure = TextEditingController();
+  final _systolic = TextEditingController();
+  final _diastolic = TextEditingController();
   final _complaintDetails = ComplaintDetailsController();
   final _drugFocus = FocusNode();
   final _operativeFocus = FocusNode();
   final _weight = TextEditingController();
+  final _height = TextEditingController();
   final _hemoglobin = TextEditingController();
   final _drugHistory = TextEditingController();
   final _operativeHistory = TextEditingController();
@@ -419,7 +449,12 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   int _gravida = 0;
   int _para = 0;
   int _abortions = 0;
-  bool _pregnant = false;
+  bool get _pregnant => _visitTypes[_visit].$3 == 'Antenatal';
+  bool _sameWhatsappAsPhone = true;
+  bool _saving = false;
+  bool _optionsLoading = false;
+  Object? _optionsError;
+  int _operativePickerVersion = 0;
   bool _manualComplaint = false;
   String? _selectedComplaint;
   DateTime? _lmp;
@@ -437,9 +472,25 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   @override
   void initState() {
     super.initState();
-    CustomFieldOptions.instance.load(_optionService).then((_) {
-      if (mounted) setState(() {});
+    _loadOptions();
+  }
+
+  Future<void> _loadOptions() async {
+    setState(() {
+      _optionsLoading = true;
+      _optionsError = null;
     });
+    try {
+      await CustomFieldOptions.instance.load(
+        _optionService,
+        reportErrors: true,
+        guest: widget.isGuest,
+      );
+    } catch (error) {
+      if (mounted) setState(() => _optionsError = error);
+    } finally {
+      if (mounted) setState(() => _optionsLoading = false);
+    }
   }
 
   @override
@@ -448,10 +499,13 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
       _name,
       _age,
       _phone,
+      _whatsapp,
       _address,
       _complaint,
-      _bloodPressure,
+      _systolic,
+      _diastolic,
       _weight,
+      _height,
       _hemoglobin,
       _drugHistory,
       _operativeHistory,
@@ -479,6 +533,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     name: _name.text.trim(),
     age: _age.text.trim(),
     phone: _phone.text.trim(),
+    whatsapp: _whatsapp.text.trim(),
     address: _address.text.trim(),
     bloodGroup: _bloodGroup,
     fatherBloodGroup: _fatherBloodGroup,
@@ -491,6 +546,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     lmp: _pregnant ? _lmp : null,
     bp: _bp,
     weight: _weight.text.trim(),
+    height: _height.text.trim(),
     hemoglobin: _hemoglobin.text.trim(),
     history: [
       for (final i in _history.toList()..sort())
@@ -503,8 +559,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     intake: _intake(),
   );
 
-  /// Blood pressure as "systolic/diastolic"; a lone value is kept as typed.
-  String get _bp => normalizeBloodPressure(_bloodPressure.text);
+  String get _bp => combineBloodPressure(_systolic.text, _diastolic.text);
 
   double? _number(TextEditingController controller) =>
       double.tryParse(controller.text.trim().replaceAll(',', '.'));
@@ -668,43 +723,130 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
   List<String> get _customComplaints => CustomFieldOptions.instance.of(
     _optionService,
     _complaintOptionFields[_visit],
+    guest: widget.isGuest,
   );
 
-  void _save() {
-    if (!isValidBloodPressure(_bloodPressure.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(tr('اكتب الضغط بالشكل 120/80', 'Enter BP as 120/80')),
-        ),
-      );
+  void _showError(String message) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (!isValidBloodPressure(_bp)) {
+      _showError(tr('اكتب الضغط بالشكل 120/80', 'Enter BP as 120/80'));
       return;
+    }
+    for (final (controller, label) in [
+      (_weight, tr('الوزن', 'Weight')),
+      (_height, tr('الطول', 'Height')),
+    ]) {
+      if (controller.text.trim().isNotEmpty) {
+        final value = _number(controller);
+        if (value == null || !value.isFinite || value <= 0) {
+          _showError(
+            tr('أدخل $label برقم أكبر من صفر', 'Enter a positive $label'),
+          );
+          return;
+        }
+      }
     }
     if (!_formKey.currentState!.validate()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('أدخل اسم المريضة', 'Enter patient name'))),
-      );
+      _showError(tr('أدخل اسم المريضة', 'Enter patient name'));
       return;
     }
-    _rememberItems();
-    Navigator.of(context).pop(_build());
+    FocusScope.of(context).unfocus();
+    setState(() => _saving = true);
+    try {
+      await _rememberItems();
+      if (mounted) Navigator.of(context).pop(_build());
+    } catch (error) {
+      if (!mounted) return;
+      _showError(
+        '${tr('تعذر حفظ بعض الاقتراحات؛ قد تكون اقتراحات أخرى قد حُفظت. أعد المحاولة', 'Some suggestions could not be saved; others may have been saved. Retry')}: $error',
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   static final _itemSeparator = RegExp(r'[,،;\n]');
 
-  /// Saves every drug / operation typed so it is suggested next time.
-  void _rememberItems() {
-    for (final (field, text) in [
-      (_drugField, _drugHistory.text),
-      (_operativeField, _operativeHistory.text),
-    ]) {
-      for (final part in text.split(_itemSeparator)) {
-        final item = part.trim();
-        if (item.length >= 2) {
-          unawaited(
-            CustomFieldOptions.instance.add(_optionService, field, item),
-          );
-        }
-      }
+  Future<void> _rememberItems() async {
+    await Future.wait([
+      for (final (field, text) in [
+        (_drugField, _drugHistory.text),
+        (_operativeField, _operativeHistory.text),
+      ])
+        for (final part in text.split(_itemSeparator))
+          if (part.trim().isNotEmpty)
+            CustomFieldOptions.instance.add(
+              _optionService,
+              field,
+              part.trim(),
+              reportErrors: true,
+              guest: widget.isGuest,
+            ),
+    ]);
+  }
+
+  void _phoneChanged(String value) {
+    if (_sameWhatsappAsPhone) _whatsapp.text = value;
+  }
+
+  void _whatsappChanged(String value) {
+    if (_sameWhatsappAsPhone && value != _phone.text) {
+      setState(() => _sameWhatsappAsPhone = false);
+    }
+  }
+
+  void _appendOperation(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return;
+    final items = _operativeHistory.text
+        .split(_itemSeparator)
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
+    if (!items.any((item) => item.toLowerCase() == text.toLowerCase())) {
+      items.add(text);
+    }
+    _operativeHistory.text = items.join('، ');
+    setState(() => _operativePickerVersion++);
+  }
+
+  Future<void> _addOperativeItem() async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => _AddObgynComplaintDialog(
+        isArabic: _ar,
+        arabicTitle: 'إضافة عملية جراحية',
+        englishTitle: 'Add an operation',
+        arabicLabel: 'اسم العملية',
+        englishLabel: 'Operation name',
+      ),
+    );
+    if (!mounted || value == null || value.trim().isEmpty) return;
+    final text = value.trim();
+    try {
+      await CustomFieldOptions.instance.add(
+        _optionService,
+        _operativeField,
+        text,
+        reportErrors: true,
+        guest: widget.isGuest,
+      );
+      if (mounted) _appendOperation(text);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${tr('تعذر حفظ العملية', 'Could not save the operation')}: $error',
+          ),
+        ),
+      );
     }
   }
 
@@ -755,10 +897,15 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
         return;
       }
     }
-    await CustomFieldOptions.instance.add(_optionService, _historyField, text);
+    await CustomFieldOptions.instance.add(
+      _optionService,
+      _historyField,
+      text,
+      guest: widget.isGuest,
+    );
     if (!mounted) return;
     final saved = CustomFieldOptions.instance
-        .of(_optionService, _historyField)
+        .of(_optionService, _historyField, guest: widget.isGuest)
         .firstWhere((o) => o.toLowerCase() == lower, orElse: () => text);
     setState(() => _customHistory.add(saved));
   }
@@ -792,9 +939,18 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     }
 
     final field = _complaintOptionFields[_visit];
-    await CustomFieldOptions.instance.add(_optionService, field, text);
+    await CustomFieldOptions.instance.add(
+      _optionService,
+      field,
+      text,
+      guest: widget.isGuest,
+    );
     if (!mounted) return;
-    final options = CustomFieldOptions.instance.of(_optionService, field);
+    final options = CustomFieldOptions.instance.of(
+      _optionService,
+      field,
+      guest: widget.isGuest,
+    );
     final index = options.indexWhere(
       (option) => option.toLowerCase() == text.toLowerCase(),
     );
@@ -835,492 +991,563 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
           ),
         ),
         bottomNavigationBar: _saveBar(),
-        body: Form(
-          key: _formKey,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                children: [
-                  _hero(),
-                  const SizedBox(height: 16),
-                  _section(
-                    Icons.badge_outlined,
-                    tr('البيانات الشخصية', 'Personal information'),
-                    [
-                      _field(
-                        _name,
-                        tr('الاسم', 'Name'),
-                        Icons.person_outline,
-                        required: true,
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _field(
-                              _age,
-                              tr('العمر', 'Age'),
-                              Icons.cake_outlined,
-                              keyboard: TextInputType.number,
-                              maxLength: 2,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            flex: 2,
-                            child: _field(
-                              _phone,
-                              tr('رقم الهاتف', 'Phone number'),
-                              Icons.phone_outlined,
-                              keyboard: TextInputType.phone,
-                            ),
-                          ),
-                        ],
-                      ),
-                      _field(
-                        _address,
-                        tr('العنوان', 'Address'),
-                        Icons.location_on_outlined,
-                      ),
-                      _caption(tr('فصيلة الدم', 'Blood group')),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final g in _bloodGroups)
-                            _pill(
-                              g,
-                              selected: _bloodGroup == g,
-                              onTap: () => setState(
-                                () => _bloodGroup = _bloodGroup == g ? '' : g,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _caption(tr('فصيلة دم الأب', 'Father blood group')),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final g in _bloodGroups)
-                            _pill(
-                              g,
-                              selected: _fatherBloodGroup == g,
-                              onTap: () => setState(
-                                () => _fatherBloodGroup = _fatherBloodGroup == g
-                                    ? ''
-                                    : g,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  _section(
-                    Icons.event_note_outlined,
-                    tr('سبب الزيارة', 'Reason for visit'),
-                    [
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          for (var i = 0; i < _visitTypes.length; i++)
-                            _visitTile(i),
-                        ],
-                      ),
-                      _complaintPicker(),
-                    ],
-                  ),
-                  _section(
-                    Icons.pregnant_woman_rounded,
-                    tr('التاريخ التوليدي', 'Obstetric history'),
-                    [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _counter(
-                              tr('حمل', 'Gravida'),
-                              'G',
-                              _gravida,
-                              (v) => setState(() => _gravida = v),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _counter(
-                              tr('ولادة', 'Para'),
-                              'P',
-                              _para,
-                              (v) => setState(() => _para = v),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _counter(
-                              tr('إجهاض', 'Abortion'),
-                              'A',
-                              _abortions,
-                              (v) => setState(() => _abortions = v),
-                            ),
-                          ),
-                        ],
-                      ),
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        activeThumbColor: _rose,
-                        title: Text(
-                          tr('حامل حالياً', 'Currently pregnant'),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        value: _pregnant,
-                        onChanged: (v) => setState(() => _pregnant = v),
-                      ),
-                      if (_pregnant)
-                        InkWell(
-                          onTap: _pickLmp,
-                          borderRadius: BorderRadius.circular(14),
-                          child: InputDecorator(
-                            decoration: _decoration(
-                              tr(
-                                'تاريخ آخر دورة (LMP)',
-                                'Last menstrual period (LMP)',
-                              ),
-                              Icons.calendar_month_outlined,
-                            ),
-                            child: Text(
-                              _lmp == null
-                                  ? tr('اختر التاريخ', 'Select date')
-                                  : _date(_lmp!),
-                              style: TextStyle(
-                                color: _lmp == null ? _muted : _ink,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (_pregnant)
+        body: AbsorbPointer(
+          absorbing: _saving,
+          child: Form(
+            key: _formKey,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                  children: [
+                    _hero(),
+                    const SizedBox(height: 16),
                     _section(
-                      Icons.child_friendly_outlined,
-                      tr('متابعة الحمل', 'Antenatal card'),
+                      Icons.badge_outlined,
+                      tr('البيانات الشخصية', 'Personal information'),
                       [
+                        _field(
+                          _name,
+                          tr('الاسم', 'Name'),
+                          Icons.person_outline,
+                          required: true,
+                        ),
                         Row(
                           children: [
                             Expanded(
                               child: _field(
-                                _fundal,
-                                tr('ارتفاع الرحم (سم)', 'Fundal height (cm)'),
-                                Icons.straighten_rounded,
+                                _age,
+                                tr('العمر', 'Age'),
+                                Icons.cake_outlined,
+                                keyboard: TextInputType.number,
+                                maxLength: 2,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 2,
+                              child: _field(
+                                _phone,
+                                tr('رقم الهاتف', 'Phone number'),
+                                Icons.phone_outlined,
+                                keyboard: TextInputType.phone,
+                                onChanged: _phoneChanged,
+                              ),
+                            ),
+                          ],
+                        ),
+                        _field(
+                          _whatsapp,
+                          tr('رقم واتساب', 'WhatsApp number'),
+                          Icons.chat_outlined,
+                          keyboard: TextInputType.phone,
+                          onChanged: _whatsappChanged,
+                        ),
+                        CheckboxListTile(
+                          key: const Key('obgyn-same-whatsapp'),
+                          contentPadding: EdgeInsets.zero,
+                          value: _sameWhatsappAsPhone,
+                          onChanged: (value) => setState(() {
+                            _sameWhatsappAsPhone = value ?? false;
+                            if (_sameWhatsappAsPhone) {
+                              _whatsapp.text = _phone.text;
+                            }
+                          }),
+                          title: Text(
+                            tr(
+                              'رقم واتساب هو نفس رقم الهاتف',
+                              'WhatsApp is the same as phone',
+                            ),
+                          ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                        ),
+                        _field(
+                          _address,
+                          tr('العنوان', 'Address'),
+                          Icons.location_on_outlined,
+                        ),
+                        _caption(tr('فصيلة الدم', 'Blood group')),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final g in _bloodGroups)
+                              _pill(
+                                g,
+                                selected: _bloodGroup == g,
+                                onTap: () => setState(
+                                  () => _bloodGroup = _bloodGroup == g ? '' : g,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        _caption(tr('فصيلة دم الأب', 'Father blood group')),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final g in _bloodGroups)
+                              _pill(
+                                g,
+                                selected: _fatherBloodGroup == g,
+                                onTap: () => setState(
+                                  () => _fatherBloodGroup =
+                                      _fatherBloodGroup == g ? '' : g,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    _section(
+                      Icons.event_note_outlined,
+                      tr('سبب الزيارة', 'Reason for visit'),
+                      [
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            for (var i = 0; i < _visitTypes.length; i++)
+                              _visitTile(i),
+                          ],
+                        ),
+                        _complaintPicker(),
+                      ],
+                    ),
+                    _section(
+                      Icons.pregnant_woman_rounded,
+                      tr('التاريخ التوليدي', 'Obstetric history'),
+                      [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _counter(
+                                tr('حمل', 'Gravida'),
+                                'G',
+                                _gravida,
+                                (v) => setState(() => _gravida = v),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _counter(
+                                tr('ولادة', 'Para'),
+                                'P',
+                                _para,
+                                (v) => setState(() => _para = v),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _counter(
+                                tr('إجهاض', 'Abortion'),
+                                'A',
+                                _abortions,
+                                (v) => setState(() => _abortions = v),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_pregnant)
+                          InkWell(
+                            onTap: _pickLmp,
+                            borderRadius: BorderRadius.circular(14),
+                            child: InputDecorator(
+                              decoration: _decoration(
+                                tr(
+                                  'تاريخ آخر دورة (LMP)',
+                                  'Last menstrual period (LMP)',
+                                ),
+                                Icons.calendar_month_outlined,
+                              ),
+                              child: Text(
+                                _lmp == null
+                                    ? tr('اختر التاريخ', 'Select date')
+                                    : _date(_lmp!),
+                                style: TextStyle(
+                                  color: _lmp == null ? _muted : _ink,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (_pregnant)
+                      _section(
+                        Icons.child_friendly_outlined,
+                        tr('متابعة الحمل', 'Antenatal card'),
+                        [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _field(
+                                  _fundal,
+                                  tr('ارتفاع الرحم (سم)', 'Fundal height (cm)'),
+                                  Icons.straighten_rounded,
+                                  keyboard:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  maxLength: 4,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _field(
+                                  _fhr,
+                                  tr('نبض الجنين', 'Fetal heart rate'),
+                                  Icons.monitor_heart_outlined,
+                                  keyboard: TextInputType.number,
+                                  maxLength: 3,
+                                ),
+                              ),
+                            ],
+                          ),
+                          _choice(
+                            tr('وضع الجنين', 'Presentation'),
+                            _presentation,
+                            obgynPresentations,
+                            Icons.child_care_rounded,
+                            (v) => setState(() => _presentation = v),
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _choice(
+                                  tr('وذمة', 'Edema'),
+                                  _edema,
+                                  obgynEdemaOptions,
+                                  Icons.water_drop_outlined,
+                                  (v) => setState(() => _edema = v),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _choice(
+                                  tr('بروتين البول', 'Urine protein'),
+                                  _protein,
+                                  obgynProteinOptions,
+                                  Icons.science_outlined,
+                                  (v) => setState(() => _protein = v),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    _section(
+                      Icons.monitor_heart_outlined,
+                      tr('العلامات الحيوية', 'Vitals'),
+                      [
+                        _bloodPressureField(),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _field(
+                                _weight,
+                                tr('الوزن (كجم)', 'Weight (kg)'),
+                                Icons.monitor_weight_outlined,
+                                keyboard: const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                maxLength: 5,
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _field(
+                                _hemoglobin,
+                                tr('الهيموجلوبين', 'Hemoglobin'),
+                                Icons.bloodtype_outlined,
                                 keyboard: const TextInputType.numberWithOptions(
                                   decimal: true,
                                 ),
                                 maxLength: 4,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _field(
-                                _fhr,
-                                tr('نبض الجنين', 'Fetal heart rate'),
-                                Icons.monitor_heart_outlined,
-                                keyboard: TextInputType.number,
-                                maxLength: 3,
-                              ),
-                            ),
                           ],
                         ),
-                        _choice(
-                          tr('وضع الجنين', 'Presentation'),
-                          _presentation,
-                          obgynPresentations,
-                          Icons.child_care_rounded,
-                          (v) => setState(() => _presentation = v),
-                        ),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _choice(
-                                tr('وذمة', 'Edema'),
-                                _edema,
-                                obgynEdemaOptions,
-                                Icons.water_drop_outlined,
-                                (v) => setState(() => _edema = v),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _choice(
-                                tr('بروتين البول', 'Urine protein'),
-                                _protein,
-                                obgynProteinOptions,
-                                Icons.science_outlined,
-                                (v) => setState(() => _protein = v),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  _section(
-                    Icons.monitor_heart_outlined,
-                    tr('العلامات الحيوية', 'Vitals'),
-                    [
-                      _bloodPressureField(),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _field(
-                              _weight,
-                              tr('الوزن (كجم)', 'Weight (kg)'),
-                              Icons.monitor_weight_outlined,
-                              keyboard: const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
-                              maxLength: 5,
-                            ),
+                        _field(
+                          _height,
+                          tr('الطول (سم)', 'Height (cm)'),
+                          Icons.height_rounded,
+                          keyboard: const TextInputType.numberWithOptions(
+                            decimal: true,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _field(
-                              _hemoglobin,
-                              tr('الهيموجلوبين', 'Hemoglobin'),
-                              Icons.bloodtype_outlined,
-                              keyboard: const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
-                              maxLength: 4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  _section(
-                    Icons.history_edu_outlined,
-                    tr('التاريخ المرضي', 'Medical history'),
-                    [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          for (var i = 0; i < _historyItems.length; i++)
-                            _pill(
-                              tr(_historyItems[i].$1, _historyItems[i].$2),
-                              selected: _history.contains(i),
-                              onTap: () => setState(
-                                () => _history.contains(i)
-                                    ? _history.remove(i)
-                                    : _history.add(i),
-                              ),
-                            ),
-                          for (final item in CustomFieldOptions.instance.of(
-                            _optionService,
-                            _historyField,
-                          ))
-                            _pill(
-                              item,
-                              selected: _customHistory.contains(item),
-                              onTap: () => setState(
-                                () => _customHistory.contains(item)
-                                    ? _customHistory.remove(item)
-                                    : _customHistory.add(item),
-                              ),
-                            ),
-                          Tooltip(
-                            message: tr('إضافة عنصر جديد', 'Add new item'),
-                            child: InkWell(
-                              onTap: _addHistoryItem,
-                              customBorder: const CircleBorder(),
-                              child: Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: _rose.withValues(alpha: 0.12),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: _rose.withValues(alpha: 0.5),
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.add_rounded,
-                                  color: _rose,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      _suggestField(
-                        _drugHistory,
-                        _drugFocus,
-                        _drugField,
-                        tr('التاريخ الدوائي', 'Drug history'),
-                        Icons.medication_outlined,
-                      ),
-                      _suggestField(
-                        _operativeHistory,
-                        _operativeFocus,
-                        _operativeField,
-                        tr('التاريخ الجراحي', 'Operative history'),
-                        Icons.medical_services_outlined,
-                      ),
-                      _field(
-                        _notes,
-                        tr('ملاحظات إضافية', 'Additional notes'),
-                        Icons.edit_note_rounded,
-                        lines: 3,
-                      ),
-                    ],
-                  ),
-                  _section(
-                    Icons.photo_library_outlined,
-                    tr('الصور', 'Photos'),
-                    [
-                      _attachButton(
-                        tr('إرفاق صور للملف', 'Attach photos to the file'),
-                        _photos,
-                        forScan: false,
-                      ),
-                    ],
-                  ),
-                  _section(
-                    Icons.event_available_outlined,
-                    tr('موعد الزيارة القادمة', 'Next visit'),
-                    [
-                      InkWell(
-                        onTap: _pickNextVisit,
-                        borderRadius: BorderRadius.circular(14),
-                        child: InputDecorator(
-                          decoration:
-                              _decoration(
-                                tr('تاريخ الزيارة القادمة', 'Next visit date'),
-                                Icons.calendar_month_outlined,
-                              ).copyWith(
-                                suffixIcon: _nextVisit == null
-                                    ? null
-                                    : IconButton(
-                                        icon: const Icon(
-                                          Icons.close_rounded,
-                                          size: 18,
-                                        ),
-                                        onPressed: () =>
-                                            setState(() => _nextVisit = null),
-                                      ),
-                              ),
-                          child: Text(
-                            _nextVisit == null
-                                ? tr('اختر التاريخ', 'Select date')
-                                : _date(_nextVisit!),
-                            style: TextStyle(
-                              color: _nextVisit == null ? _muted : _ink,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                          maxLength: 5,
+                          onChanged: (_) => setState(() {}),
                         ),
-                      ),
-                    ],
-                  ),
-                  _section(
-                    Icons.graphic_eq_rounded,
-                    tr('تقرير السونار', 'Ultrasound report'),
-                    [
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        activeThumbColor: _rose,
-                        title: Text(
-                          tr('إضافة تقرير سونار', 'Add an ultrasound scan'),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        value: _addScan,
-                        onChanged: (v) => setState(() => _addScan = v),
-                      ),
-                      if (_addScan) ...[
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: _importUltrasound,
-                              icon: const Icon(Icons.document_scanner_outlined),
-                              label: Text(
-                                tr(
-                                  'استيراد من صورة أو جهاز',
-                                  'Import from image or device',
-                                ),
-                              ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () async {
-                                final picked = await showDatePicker(
-                                  context: context,
-                                  initialDate: _scanDate,
-                                  firstDate: DateTime(2000),
-                                  lastDate: DateTime(2100),
-                                );
-                                if (picked != null && mounted) {
-                                  setState(() {
-                                    _scanDate = picked;
-                                    _scanGestationalDays = _gestationalDaysAt(
-                                      _lmp,
-                                      picked,
-                                    );
-                                  });
-                                }
-                              },
-                              icon: const Icon(Icons.calendar_month_outlined),
-                              label: Text(
-                                '${tr('تاريخ الفحص', 'Scan date')}: ${_date(_scanDate)}',
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (_scanGestationalDays != null ||
-                            _gestationalDaysAt(_lmp, _scanDate) != null)
+                        if (calculateBodyMassIndex(
+                              weight: _weight.text.replaceAll(',', '.'),
+                              height: _height.text.replaceAll(',', '.'),
+                            )
+                            case final bmi?)
                           Padding(
-                            padding: const EdgeInsets.only(top: 8),
+                            padding: const EdgeInsets.only(top: 6),
                             child: Text(
-                              '${tr('عمر الحمل المستخرج', 'Gestational age')}: '
-                              '${formatGestationalDays(_scanGestationalDays ?? _gestationalDaysAt(_lmp, _scanDate)!)}',
+                              '${tr('مؤشر كتلة الجسم (حسب الوزن الحالي)', 'BMI (current weight)')}: ${bmi.toStringAsFixed(1)}',
+                              key: const Key('obgyn-bmi'),
                               style: const TextStyle(
-                                color: _rose,
+                                color: _roseDark,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
-                        _numberPair(_bpd, 'BPD (mm)', _hc, 'HC (mm)'),
-                        _numberPair(_ac, 'AC (mm)', _fl, 'FL (mm)'),
-                        _numberPair(
-                          _efw,
-                          tr('وزن الجنين EFW (g)', 'EFW (g)'),
-                          _afi,
-                          'AFI (cm)',
+                      ],
+                    ),
+                    _section(
+                      Icons.history_edu_outlined,
+                      tr('التاريخ المرضي', 'Medical history'),
+                      [
+                        if (_optionsLoading) const LinearProgressIndicator(),
+                        if (_optionsError != null)
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tr(
+                                  'تعذر تحميل الاقتراحات المحفوظة.',
+                                  'Could not load saved suggestions.',
+                                ),
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                              TextButton(
+                                onPressed: _loadOptions,
+                                child: Text(tr('إعادة المحاولة', 'Retry')),
+                              ),
+                            ],
+                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (var i = 0; i < _historyItems.length; i++)
+                              _pill(
+                                tr(_historyItems[i].$1, _historyItems[i].$2),
+                                selected: _history.contains(i),
+                                onTap: () => setState(
+                                  () => _history.contains(i)
+                                      ? _history.remove(i)
+                                      : _history.add(i),
+                                ),
+                              ),
+                            for (final item in CustomFieldOptions.instance.of(
+                              _optionService,
+                              _historyField,
+                              guest: widget.isGuest,
+                            ))
+                              _pill(
+                                item,
+                                selected: _customHistory.contains(item),
+                                onTap: () => setState(
+                                  () => _customHistory.contains(item)
+                                      ? _customHistory.remove(item)
+                                      : _customHistory.add(item),
+                                ),
+                              ),
+                            Tooltip(
+                              message: tr('إضافة عنصر جديد', 'Add new item'),
+                              child: InkWell(
+                                onTap: _addHistoryItem,
+                                customBorder: const CircleBorder(),
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: _rose.withValues(alpha: 0.12),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: _rose.withValues(alpha: 0.5),
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.add_rounded,
+                                    color: _rose,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        _suggestField(
+                          _drugHistory,
+                          _drugFocus,
+                          _drugField,
+                          tr('التاريخ الدوائي', 'Drug history'),
+                          Icons.medication_outlined,
+                        ),
+                        _operativePicker(),
+                        _suggestField(
+                          _operativeHistory,
+                          _operativeFocus,
+                          _operativeField,
+                          tr('التاريخ الجراحي', 'Operative history'),
+                          Icons.medical_services_outlined,
                         ),
                         _field(
-                          _placenta,
-                          tr('المشيمة', 'Placenta'),
-                          Icons.circle_outlined,
-                        ),
-                        _field(
-                          _findings,
-                          tr('نتائج الفحص', 'Findings'),
+                          _notes,
+                          tr('ملاحظات إضافية', 'Additional notes'),
                           Icons.edit_note_rounded,
-                          lines: 2,
-                        ),
-                        _attachButton(
-                          tr('إرفاق صور السونار', 'Attach scan images'),
-                          _scanFiles,
-                          forScan: true,
+                          lines: 3,
                         ),
                       ],
-                    ],
-                  ),
-                ],
+                    ),
+                    _section(
+                      Icons.photo_library_outlined,
+                      tr('الصور', 'Photos'),
+                      [
+                        _attachButton(
+                          tr('إرفاق صور للملف', 'Attach photos to the file'),
+                          _photos,
+                          forScan: false,
+                        ),
+                      ],
+                    ),
+                    _section(
+                      Icons.event_available_outlined,
+                      tr('موعد الزيارة القادمة', 'Next visit'),
+                      [
+                        InkWell(
+                          onTap: _pickNextVisit,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InputDecorator(
+                            decoration:
+                                _decoration(
+                                  tr(
+                                    'تاريخ الزيارة القادمة',
+                                    'Next visit date',
+                                  ),
+                                  Icons.calendar_month_outlined,
+                                ).copyWith(
+                                  suffixIcon: _nextVisit == null
+                                      ? null
+                                      : IconButton(
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                          ),
+                                          onPressed: () =>
+                                              setState(() => _nextVisit = null),
+                                        ),
+                                ),
+                            child: Text(
+                              _nextVisit == null
+                                  ? tr('اختر التاريخ', 'Select date')
+                                  : _date(_nextVisit!),
+                              style: TextStyle(
+                                color: _nextVisit == null ? _muted : _ink,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    _section(
+                      Icons.graphic_eq_rounded,
+                      tr('تقرير السونار', 'Ultrasound report'),
+                      [
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          activeThumbColor: _rose,
+                          title: Text(
+                            tr('إضافة تقرير سونار', 'Add an ultrasound scan'),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          value: _addScan,
+                          onChanged: (v) => setState(() => _addScan = v),
+                        ),
+                        if (_addScan) ...[
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: _importUltrasound,
+                                icon: const Icon(
+                                  Icons.document_scanner_outlined,
+                                ),
+                                label: Text(
+                                  tr(
+                                    'استيراد من صورة أو جهاز',
+                                    'Import from image or device',
+                                  ),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final picked = await showDatePicker(
+                                    context: context,
+                                    initialDate: _scanDate,
+                                    firstDate: DateTime(2000),
+                                    lastDate: DateTime(2100),
+                                  );
+                                  if (picked != null && mounted) {
+                                    setState(() {
+                                      _scanDate = picked;
+                                      _scanGestationalDays = _gestationalDaysAt(
+                                        _lmp,
+                                        picked,
+                                      );
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.calendar_month_outlined),
+                                label: Text(
+                                  '${tr('تاريخ الفحص', 'Scan date')}: ${_date(_scanDate)}',
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_scanGestationalDays != null ||
+                              _gestationalDaysAt(_lmp, _scanDate) != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                '${tr('عمر الحمل المستخرج', 'Gestational age')}: '
+                                '${formatGestationalDays(_scanGestationalDays ?? _gestationalDaysAt(_lmp, _scanDate)!)}',
+                                style: const TextStyle(
+                                  color: _rose,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          _numberPair(_bpd, 'BPD (mm)', _hc, 'HC (mm)'),
+                          _numberPair(_ac, 'AC (mm)', _fl, 'FL (mm)'),
+                          _numberPair(
+                            _efw,
+                            tr('وزن الجنين EFW (g)', 'EFW (g)'),
+                            _afi,
+                            'AFI (cm)',
+                          ),
+                          _field(
+                            _placenta,
+                            tr('المشيمة', 'Placenta'),
+                            Icons.circle_outlined,
+                          ),
+                          _field(
+                            _findings,
+                            tr('نتائج الفحص', 'Findings'),
+                            Icons.edit_note_rounded,
+                            lines: 2,
+                          ),
+                          _attachButton(
+                            tr('إرفاق صور السونار', 'Attach scan images'),
+                            _scanFiles,
+                            forScan: true,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1639,32 +1866,70 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
     ],
   );
 
-  Widget _bloodPressureField() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _caption(
-        tr(
-          'ضغط الدم (الانقباضي / الانبساطي)',
-          'Blood pressure (systolic / diastolic)',
-        ),
-      ),
-      const SizedBox(height: 6),
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: _field(
-          _bloodPressure,
-          tr('الضغط 120/80', 'Blood pressure 120/80'),
-          Icons.monitor_heart_outlined,
-          keyboard: TextInputType.text,
-          maxLength: 7,
-          inputFormatters: [
-            BloodPressureInputFormatter(),
-            LengthLimitingTextInputFormatter(7),
-          ],
-        ),
-      ),
-    ],
+  Widget _bloodPressureField() => SplitBloodPressureField(
+    systolic: _systolic,
+    diastolic: _diastolic,
+    isArabic: _ar,
+    systolicKey: const Key('obgyn-bp-systolic'),
+    diastolicKey: const Key('obgyn-bp-diastolic'),
+    decoration: _decoration(
+      tr('ضغط الدم (mmHg)', 'Blood pressure (mmHg)'),
+      Icons.monitor_heart_outlined,
+    ),
   );
+
+  Widget _operativePicker() {
+    final options = CustomFieldOptions.instance
+        .of(_optionService, _operativeField, guest: widget.isGuest)
+        .where(
+          (item) => !_operativeItems.any(
+            (preset) =>
+                preset.$1.toLowerCase() == item.toLowerCase() ||
+                preset.$2.toLowerCase() == item.toLowerCase(),
+          ),
+        )
+        .toList();
+    return DropdownButtonFormField<String>(
+      key: ValueKey('obgyn-operative-picker-$_operativePickerVersion'),
+      initialValue: null,
+      isExpanded: true,
+      decoration: _decoration(
+        tr('اختيار من التاريخ الجراحي', 'Choose surgical history'),
+        Icons.medical_services_outlined,
+      ),
+      items: [
+        for (var index = 0; index < _operativeItems.length; index++)
+          DropdownMenuItem(
+            value: 'preset:$index',
+            child: Text(
+              tr(_operativeItems[index].$1, _operativeItems[index].$2),
+            ),
+          ),
+        for (var index = 0; index < options.length; index++)
+          DropdownMenuItem(value: 'custom:$index', child: Text(options[index])),
+        DropdownMenuItem(
+          value: 'add',
+          child: Text(tr('إضافة عملية جراحية', 'Add an operation')),
+        ),
+      ],
+      onChanged: _saving
+          ? null
+          : (value) {
+              if (value == 'add') {
+                setState(() => _operativePickerVersion++);
+                _addOperativeItem();
+              } else if (value != null && value.startsWith('preset:')) {
+                final index = int.parse(value.substring('preset:'.length));
+                _appendOperation(
+                  tr(_operativeItems[index].$1, _operativeItems[index].$2),
+                );
+              } else if (value != null && value.startsWith('custom:')) {
+                final index = int.parse(value.substring('custom:'.length));
+                _appendOperation(options[index]);
+              }
+            },
+    );
+  }
 
   /// A multi-line field that suggests previously saved items while typing.
   Widget _suggestField(
@@ -1683,7 +1948,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
         final token = _currentToken(value).toLowerCase();
         if (token.isEmpty) return const Iterable<String>.empty();
         final matches = CustomFieldOptions.instance
-            .of(_optionService, field)
+            .of(_optionService, field, guest: widget.isGuest)
             .where((o) {
               final lower = o.toLowerCase();
               return lower != token && lower.contains(token);
@@ -1694,7 +1959,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
           final bStarts = b.toLowerCase().startsWith(token) ? 0 : 1;
           return aStarts.compareTo(bStarts);
         });
-        return matches.take(6);
+        return matches;
       },
       fieldViewBuilder: (context, textController, node, onFieldSubmitted) =>
           _field(textController, label, icon, lines: 2, focusNode: node),
@@ -1949,23 +2214,32 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
           ),
           Text(label, style: const TextStyle(color: _muted, fontSize: 11)),
           const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              button(
-                Icons.remove,
-                value > 0 ? () => onChanged(value - 1) : null,
-              ),
-              Text(
-                '$value',
-                style: const TextStyle(
-                  color: _ink,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                button(
+                  Icons.remove,
+                  value > 0 ? () => onChanged(value - 1) : null,
                 ),
-              ),
-              button(Icons.add, value < 20 ? () => onChanged(value + 1) : null),
-            ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    '$value',
+                    style: const TextStyle(
+                      color: _ink,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                button(
+                  Icons.add,
+                  value < 20 ? () => onChanged(value + 1) : null,
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1993,7 +2267,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: _saving ? null : () => Navigator.of(context).pop(),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: _roseDark,
                     side: const BorderSide(color: Color(0xFFF3CCDB)),
@@ -2023,7 +2297,7 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: _save,
+                      onTap: _saving ? null : _save,
                       borderRadius: BorderRadius.circular(16),
                       child: SizedBox(
                         height: 50,
@@ -2037,7 +2311,12 @@ class _ObgynPatientFormPageState extends State<ObgynPatientFormPage> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                tr('حفظ ملف المريضة', 'Save patient file'),
+                                _saving
+                                    ? tr('جارٍ الحفظ...', 'Saving...')
+                                    : tr(
+                                        'حفظ ملف المريضة',
+                                        'Save patient file',
+                                      ),
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   color: Colors.white,

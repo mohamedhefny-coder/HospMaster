@@ -296,7 +296,9 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
   ) {
     final status = _visitStatus(patient.visitType);
     final initials = _initials(patient.name);
-    final hasPhone = patient.phone.trim().isNotEmpty;
+    final hasContact =
+        patient.phone.trim().isNotEmpty ||
+        patient.whatsappNumber.trim().isNotEmpty;
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -401,9 +403,13 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
                         ],
                       ),
                     ),
-                    if (hasPhone) ...[
+                    if (hasContact) ...[
                       const SizedBox(width: 10),
-                      ClinicContactButtons(phone: patient.phone, size: 40),
+                      ClinicContactButtons(
+                        phone: patient.phone,
+                        whatsApp: patient.whatsappNumber,
+                        size: 40,
+                      ),
                     ],
                   ],
                 ),
@@ -628,6 +634,24 @@ class _ObgynPatientProfilePageState extends State<ObgynPatientProfilePage> {
               Icons.calendar_month_rounded,
               _blue,
             ),
+            if (patient.bp.isNotEmpty)
+              ('الضغط · BP', patient.bp, Icons.favorite_border, _red),
+            if (patient.weight.isNotEmpty)
+              (
+                'الوزن · Weight',
+                '${patient.weight} kg',
+                Icons.monitor_weight_outlined,
+                _teal,
+              ),
+            if (patient.height.isNotEmpty)
+              ('الطول · Height', '${patient.height} cm', Icons.height, _blue),
+            if (patient.bmi case final bmi?)
+              (
+                'BMI (الوزن الحالي)',
+                bmi.toStringAsFixed(1),
+                Icons.calculate_outlined,
+                _violet,
+              ),
           ]),
           if (patient.address.isNotEmpty) ...[
             const SizedBox(height: 8),
