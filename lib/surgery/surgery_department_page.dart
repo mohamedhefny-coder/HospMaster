@@ -3,6 +3,8 @@ import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
 import 'package:hospmaster/surgery/pediatric_surgery_waiting_repository.dart';
+import 'package:hospmaster/surgery/waiting_list_document_actions.dart';
+import 'package:hospmaster/surgery/waiting_list_documents.dart';
 import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:flutter/material.dart';
@@ -2634,6 +2636,7 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
       builder: (_) => _PatientDetailsDialog(
         patient: patient,
         imagePage: _storedImagePage,
+        imageBytes: (path) => _waitingRepository.memoryImage(path),
         formatDate: _formatDate,
         onSave: (updated) => _savePatientDetails(patient, updated),
         onEditBasics: () => _showAddPatientDialog(patient),
@@ -4960,6 +4963,45 @@ class _MarqueePatientNameState extends State<_MarqueePatientName>
 
 final RegExp _arabicLetterPattern = RegExp(r'[\u0600-\u06FF]');
 
+String? _normalizeVideoUrl(String value) {
+  var text = value.trim();
+  if (text.isEmpty) return null;
+  if (!text.contains('://')) text = 'https://$text';
+  final uri = Uri.tryParse(text);
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    return null;
+  }
+  return uri.toString();
+}
+
+Future<void> _openWaitingListVideo(BuildContext context, String value) async {
+  final normalized = _normalizeVideoUrl(value);
+  if (normalized == null) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('رابط الفيديو غير صالح.')));
+    return;
+  }
+  try {
+    final opened = await launchUrl(
+      Uri.parse(normalized),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('تعذر فتح رابط الفيديو.')));
+    }
+  } on Exception catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('تعذر فتح رابط الفيديو: $error')));
+  }
+}
+
 class _WaitingPatientCard extends StatelessWidget {
   const _WaitingPatientCard({
     required this.patient,
@@ -5042,6 +5084,10 @@ class _WaitingPatientCard extends StatelessWidget {
     final showPriorityBadge = priority.isNotEmpty && priority != 'جديد';
     final showStageBadge = patient.workflowStage != 'waiting';
     final diagnosisHasArabic = _arabicLetterPattern.hasMatch(patient.diagnosis);
+    final videoLinks = [
+      for (final entry in patient.opDetails.reversed)
+        ?_normalizeVideoUrl(entry.videoUrl),
+    ];
 
     return RepaintBoundary(
       child: Container(
@@ -5265,24 +5311,81 @@ class _WaitingPatientCard extends StatelessWidget {
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: _InfoChip(
-                            icon: Icons.person_pin_outlined,
-                            label: patient.doctor,
-                            accentColor: const Color(0xFFB7791F),
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFFFFF1A8), Color(0xFFE8A317)],
-                              begin: Alignment.topRight,
-                              end: Alignment.bottomLeft,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _InfoChip(
+                                icon: Icons.person_pin_outlined,
+                                label: patient.doctor,
+                                accentColor: const Color(0xFFB7791F),
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFFFFF1A8),
+                                    Color(0xFFE8A317),
+                                  ],
+                                  begin: Alignment.topRight,
+                                  end: Alignment.bottomLeft,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            _DateInfoChip(date: patient.date),
+                            const SizedBox(width: 6),
+                            _AgeInfoChip(age: patient.currentAge),
+                          ],
+                        ),
+                        for (final (index, link) in videoLinks.indexed)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 5),
+                            child: InkWell(
+                              key: Key('waiting-video-link-$index'),
+                              onTap: () => _openWaitingListVideo(context, link),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.88),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.play_circle_outline_rounded,
+                                      size: 16,
+                                      color: Color(0xFFB42318),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        link,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textDirection: TextDirection.ltr,
+                                        textAlign: TextAlign.left,
+                                        style: const TextStyle(
+                                          color: Color(0xFF1E4C66),
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          decoration: TextDecoration.underline,
+                                        ),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.open_in_new_rounded,
+                                      size: 13,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        _DateInfoChip(date: patient.date),
-                        const SizedBox(width: 6),
-                        _AgeInfoChip(age: patient.currentAge),
                       ],
                     ),
                   ),
@@ -5312,6 +5415,7 @@ class _PatientDetailsDialog extends StatefulWidget {
   const _PatientDetailsDialog({
     required this.patient,
     required this.imagePage,
+    required this.imageBytes,
     required this.formatDate,
     required this.onSave,
     required this.onEditBasics,
@@ -5322,6 +5426,7 @@ class _PatientDetailsDialog extends StatefulWidget {
 
   final _WaitingPatient patient;
   final Future<Widget> Function(String path) imagePage;
+  final Future<Uint8List?> Function(String path) imageBytes;
   final String Function(DateTime date) formatDate;
   final Future<bool> Function(_WaitingPatient updated) onSave;
   final VoidCallback onEditBasics;
@@ -5340,12 +5445,17 @@ class _PatientDetailsDialog extends StatefulWidget {
 }
 
 class _OpLine {
-  _OpLine(this.date, String text, [List<String> by = const []])
-    : by = [...by],
-      lockedBy = {...by},
-      controller = TextEditingController(text: text);
+  _OpLine(
+    this.date,
+    String text, [
+    List<String> by = const [],
+    this.videoUrl = '',
+  ]) : by = [...by],
+       lockedBy = {...by},
+       controller = TextEditingController(text: text);
 
   String date;
+  String videoUrl;
   final List<String> by;
 
   /// Surgeons already saved on this line; only admins may remove them.
@@ -5358,7 +5468,7 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
   static const _teal = Color(0xFF087E8B);
   late final List<_OpLine> _lines = [
     for (final entry in widget.patient.opDetails)
-      _OpLine(entry.date, entry.text, entry.by),
+      _OpLine(entry.date, entry.text, entry.by, entry.videoUrl),
   ];
   late final Set<String> _surgeons = {...widget.surgeonOptions};
   late final TextEditingController _notes = TextEditingController(
@@ -5458,6 +5568,7 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
               date: line.date,
               text: line.controller.text.trim(),
               by: List<String>.from(line.by),
+              videoUrl: line.videoUrl,
             ),
       ],
     );
@@ -5629,11 +5740,126 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
       name = (entered ?? '').trim();
       if (name.isEmpty || !mounted) return;
     }
+
     setState(() {
       _changed = true;
       _surgeons.add(name);
       if (!line.by.contains(name)) line.by.add(name);
     });
+  }
+
+  Future<void> _editVideoLink(_OpLine line) async {
+    final controller = TextEditingController(text: line.videoUrl);
+    String? error;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('رابط فيديو العملية'),
+            content: TextField(
+              key: const Key('waiting-operation-video-url'),
+              controller: controller,
+              autofocus: true,
+              textDirection: TextDirection.ltr,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: 'الرابط',
+                hintText: 'https://youtube.com/...',
+                errorText: error,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) {
+                if (error != null) setDialogState(() => error = null);
+              },
+            ),
+            actions: [
+              if (line.videoUrl.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => Navigator.pop(dialogContext, ''),
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('حذف الرابط'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                key: const Key('waiting-operation-video-save'),
+                onPressed: () {
+                  final normalized = _normalizeVideoUrl(controller.text);
+                  if (controller.text.trim().isNotEmpty && normalized == null) {
+                    setDialogState(
+                      () => error = 'أدخل رابط http أو https صحيحًا',
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, normalized ?? '');
+                },
+                child: const Text('حفظ الرابط'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+    setState(() {
+      line.videoUrl = result;
+      _changed = true;
+    });
+  }
+
+  Widget _videoLink(_OpLine line) {
+    final link = _normalizeVideoUrl(line.videoUrl);
+    if (link == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: InkWell(
+        key: const Key('waiting-operation-video-preview'),
+        onTap: () => _openWaitingListVideo(context, link),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF1F2),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFFECACA)),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.play_circle_fill_rounded,
+                color: Color(0xFFB42318),
+                size: 20,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  link,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.left,
+                  style: const TextStyle(
+                    color: Color(0xFF1E4C66),
+                    fontSize: 11,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+              const Icon(
+                Icons.open_in_new_rounded,
+                size: 14,
+                color: Color(0xFF64748B),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _opLineRow(int index) {
@@ -5687,6 +5913,23 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
                 ),
               ),
               const Spacer(),
+              Tooltip(
+                message: line.videoUrl.isEmpty
+                    ? 'إضافة رابط فيديو'
+                    : 'تعديل رابط الفيديو',
+                child: IconButton(
+                  key: Key('waiting-operation-video-${_lines.indexOf(line)}'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _editVideoLink(line),
+                  icon: Icon(
+                    line.videoUrl.isEmpty
+                        ? Icons.add_link_rounded
+                        : Icons.video_library_outlined,
+                    size: 19,
+                    color: _teal,
+                  ),
+                ),
+              ),
               if (canDeleteLine)
                 IconButton(
                   tooltip: 'حذف السطر',
@@ -5897,6 +6140,7 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
               ),
             ],
           ),
+          _videoLink(line),
         ],
       ),
     );
@@ -6011,6 +6255,67 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
     );
   }
 
+  Future<WaitingListCasePdfData> _pdfData() async {
+    final beforeImages = <WaitingListPdfImage>[];
+    final afterImages = <WaitingListPdfImage>[];
+    var missingImages = 0;
+    for (final image in _images) {
+      try {
+        final bytes =
+            await image.localFile?.readAsBytes() ??
+            (image.path == null ? null : await widget.imageBytes(image.path!));
+        if (bytes == null) {
+          missingImages++;
+          continue;
+        }
+        final item = WaitingListPdfImage(bytes: bytes, date: image.uploadDate);
+        (image.phase == _PatientImageAttachment.phaseAfter
+                ? afterImages
+                : beforeImages)
+            .add(item);
+      } on Object {
+        missingImages++;
+      }
+    }
+    return WaitingListCasePdfData(
+      name: widget.patient.name,
+      age: widget.patient.currentAge,
+      diagnosis: widget.patient.diagnosis,
+      doctor: widget.patient.doctor,
+      stage: _workflowStageLabel(widget.patient.workflowStage),
+      registrationDate: widget.patient.date,
+      priority: widget.patient.priority,
+      phone: widget.patient.phone,
+      operationListDate: widget.patient.operationListDate,
+      callStatus: switch (widget.patient.callStatus) {
+        'called' => 'تم الاتصال',
+        'no_reply' => 'لا يوجد رد',
+        'closed' => 'الهاتف مغلق',
+        _ => '',
+      },
+      notes: _notes.text.trim(),
+      operations: [
+        for (final line in _lines)
+          if (line.controller.text.trim().isNotEmpty)
+            WaitingListOperationPdfItem(
+              date: line.date,
+              text: line.controller.text.trim(),
+              doctors: line.by,
+              videoUrl: line.videoUrl,
+            ),
+      ],
+      beforeImages: beforeImages,
+      afterImages: afterImages,
+      missingImages: missingImages,
+    );
+  }
+
+  Future<void> _exportPdf() => showWaitingListDocumentActions(
+    context,
+    fileName: waitingListCaseFileName(widget.patient.name),
+    build: () async => buildWaitingListCasePdf(data: await _pdfData()),
+  );
+
   @override
   Widget build(BuildContext context) {
     final patient = widget.patient;
@@ -6075,6 +6380,15 @@ class _PatientDetailsDialogState extends State<_PatientDetailsDialog> {
                     tooltip: 'إغلاق',
                     onPressed: _saving ? null : _close,
                     icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                  IconButton(
+                    key: const Key('waiting-case-pdf'),
+                    tooltip: 'استخراج PDF',
+                    onPressed: _exportPdf,
+                    icon: const Icon(
+                      Icons.picture_as_pdf_rounded,
+                      color: Colors.white,
+                    ),
                   ),
                 ],
               ),
@@ -7194,6 +7508,7 @@ class _OpDetailEntry {
     required this.date,
     required this.text,
     this.by = const [],
+    this.videoUrl = '',
   });
 
   factory _OpDetailEntry.fromJson(Map<String, dynamic> json) {
@@ -7207,6 +7522,7 @@ class _OpDetailEntry {
                 if ('$name'.trim().isNotEmpty) '$name'.trim(),
             ]
           : [if (by is String && by.trim().isNotEmpty) by.trim()],
+      videoUrl: '${json['video_url'] ?? json['videoUrl'] ?? ''}',
     );
   }
 
@@ -7215,8 +7531,14 @@ class _OpDetailEntry {
 
   /// Surgeons who performed the procedure.
   final List<String> by;
+  final String videoUrl;
 
-  Map<String, dynamic> toJson() => {'date': date, 'text': text, 'by': by};
+  Map<String, dynamic> toJson() => {
+    'date': date,
+    'text': text,
+    'by': by,
+    if (videoUrl.isNotEmpty) 'video_url': videoUrl,
+  };
 }
 
 String _ageSinceRegistration({
