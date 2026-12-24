@@ -45,6 +45,7 @@ void main() {
   final newClinics = <(SpecialtyClinicType, String)>[
     (SpecialtyClinicType.plasticSurgery, 'عيادة جراحة التجميل'),
     (SpecialtyClinicType.cardiovascular, 'عيادة القلب والأوعية الدموية'),
+    (SpecialtyClinicType.vascularSurgery, 'عيادة جراحة الأوعية الدموية'),
     (SpecialtyClinicType.dermatology, 'عيادة الجلدية'),
     (SpecialtyClinicType.neurosurgery, 'عيادة جراحة المخ والأعصاب'),
   ];
@@ -59,6 +60,42 @@ void main() {
       expect(find.text(title), findsOneWidget);
     });
   }
+
+  testWidgets('vascular surgery form uses split BP and vascular fields', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SpecialtyClinicPatientFormPage(
+          type: SpecialtyClinicType.vascularSurgery,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('vascular-age-years')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('vascular-complaint')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('vascular-complaint')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('dermatology-blood-pressure-systolic')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      find.byKey(const Key('dermatology-blood-pressure-systolic')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('dermatology-blood-pressure-diastolic')),
+      findsOneWidget,
+    );
+    expect(find.text('تاريخ الميلاد (اختياري)'), findsNothing);
+    expect(find.text('الحساسية المعروفة'), findsNothing);
+  });
 
   testWidgets('dermatology personal fields and WhatsApp sync are available', (
     tester,

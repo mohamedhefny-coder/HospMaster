@@ -164,6 +164,15 @@ void main() {
     );
   });
 
+  test('missing hemoglobin migration is reported explicitly', () {
+    expect(
+      describeObgynPatientStorageError(
+        "PGRST204 Could not find the 'hemoglobin' column in the schema cache",
+      ),
+      contains('20261224_obgyn_visit_vitals_repair.sql'),
+    );
+  });
+
   testWidgets('summary and profile use the dedicated WhatsApp number', (
     tester,
   ) async {

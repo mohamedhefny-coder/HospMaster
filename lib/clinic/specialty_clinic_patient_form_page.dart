@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hospmaster/clinic/complaint_analyzer.dart';
@@ -11,6 +13,7 @@ enum SpecialtyClinicType {
   nutrition,
   plasticSurgery,
   cardiovascular,
+  vascularSurgery,
   dermatology,
   neurosurgery,
 }
@@ -67,6 +70,105 @@ class PlasticSurgeryPhotoComparison {
   );
 }
 
+/// One recorded visit inside a patient file.
+class SpecialtyVisitRecord {
+  const SpecialtyVisitRecord({
+    required this.date,
+    this.visitType = '',
+    this.complaint = '',
+    this.duration = '',
+    this.assessment = '',
+    this.plan = '',
+    this.medications = '',
+    this.bloodPressure = '',
+    this.pulse = '',
+    this.temperature = '',
+    this.oxygenSaturation = '',
+    this.bloodGlucose = '',
+    this.weight = '',
+    this.height = '',
+    this.followUpDate,
+  });
+
+  factory SpecialtyVisitRecord.fromPatient(
+    SpecialtyClinicPatient patient, {
+    required DateTime date,
+  }) => SpecialtyVisitRecord(
+    date: date,
+    visitType: patient.visitType,
+    complaint: patient.complaint,
+    duration: patient.duration,
+    assessment: patient.assessment,
+    plan: patient.plan,
+    medications: patient.medications,
+    bloodPressure: patient.bloodPressure,
+    pulse: patient.pulse,
+    temperature: patient.temperature,
+    oxygenSaturation: patient.oxygenSaturation,
+    bloodGlucose: patient.bloodGlucose,
+    weight: patient.weight,
+    height: patient.height,
+    followUpDate: patient.followUpDate,
+  );
+
+  factory SpecialtyVisitRecord.fromJson(Map<String, dynamic> json) =>
+      SpecialtyVisitRecord(
+        date:
+            DateTime.tryParse(json['date']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        visitType: json['visit_type']?.toString() ?? '',
+        complaint: json['complaint']?.toString() ?? '',
+        duration: json['duration']?.toString() ?? '',
+        assessment: json['assessment']?.toString() ?? '',
+        plan: json['plan']?.toString() ?? '',
+        medications: json['medications']?.toString() ?? '',
+        bloodPressure: json['blood_pressure']?.toString() ?? '',
+        pulse: json['pulse']?.toString() ?? '',
+        temperature: json['temperature']?.toString() ?? '',
+        oxygenSaturation: json['oxygen_saturation']?.toString() ?? '',
+        bloodGlucose: json['blood_glucose']?.toString() ?? '',
+        weight: json['weight']?.toString() ?? '',
+        height: json['height']?.toString() ?? '',
+        followUpDate: DateTime.tryParse(
+          json['follow_up_date']?.toString() ?? '',
+        ),
+      );
+
+  final DateTime date;
+  final String visitType;
+  final String complaint;
+  final String duration;
+  final String assessment;
+  final String plan;
+  final String medications;
+  final String bloodPressure;
+  final String pulse;
+  final String temperature;
+  final String oxygenSaturation;
+  final String bloodGlucose;
+  final String weight;
+  final String height;
+  final DateTime? followUpDate;
+
+  Map<String, dynamic> toJson() => {
+    'date': date.toIso8601String(),
+    'visit_type': visitType,
+    'complaint': complaint,
+    'duration': duration,
+    'assessment': assessment,
+    'plan': plan,
+    'medications': medications,
+    'blood_pressure': bloodPressure,
+    'pulse': pulse,
+    'temperature': temperature,
+    'oxygen_saturation': oxygenSaturation,
+    'blood_glucose': bloodGlucose,
+    'weight': weight,
+    'height': height,
+    'follow_up_date': followUpDate?.toIso8601String(),
+  };
+}
+
 class SpecialtyClinicPatient {
   const SpecialtyClinicPatient({
     required this.type,
@@ -109,7 +211,12 @@ class SpecialtyClinicPatient {
     this.plan = '',
     this.followUpDate,
     this.photoComparisons = const [],
+    this.complaintImagePaths = const [],
+    this.medicalTestImagePaths = const [],
+    this.medicalScanImagePaths = const [],
     this.dermatology = const DermatologyExam(),
+    this.visitType = '',
+    this.visits = const [],
   });
 
   final String? id;
@@ -152,7 +259,55 @@ class SpecialtyClinicPatient {
   final String plan;
   final DateTime? followUpDate;
   final List<PlasticSurgeryPhotoComparison> photoComparisons;
+  final List<String> complaintImagePaths;
+  final List<String> medicalTestImagePaths;
+  final List<String> medicalScanImagePaths;
   final DermatologyExam dermatology;
+  final String visitType;
+  final List<SpecialtyVisitRecord> visits;
+
+  /// Recorded visits, newest first. Files saved before visits were tracked
+  /// count their original sheet as the first visit.
+  List<SpecialtyVisitRecord> get visitHistory {
+    if (visits.isEmpty) {
+      return [
+        SpecialtyVisitRecord.fromPatient(
+          this,
+          date: createdAt?.toLocal() ?? DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+      ];
+    }
+    return [...visits]..sort((a, b) => b.date.compareTo(a.date));
+  }
+
+  /// Keeps uploaded attachments from [source] when the sheet is re-saved.
+  SpecialtyClinicPatient withAttachmentsFrom(SpecialtyClinicPatient source) =>
+      SpecialtyClinicPatient.fromJson({
+        'id': id,
+        'patient_name': name,
+        'service': _serviceKey,
+        'created_at': createdAt?.toIso8601String(),
+        'details': {
+          ...toJson(),
+          'photo_comparisons': [
+            for (final item in source.photoComparisons) item.toJson(),
+          ],
+          'complaint_image_paths': source.complaintImagePaths,
+          'medical_test_image_paths': source.medicalTestImagePaths,
+          'medical_scan_image_paths': source.medicalScanImagePaths,
+        },
+      });
+
+  String get _serviceKey => switch (type) {
+    SpecialtyClinicType.bariatricSurgery => 'bariatric_surgery_clinic',
+    SpecialtyClinicType.internalMedicine => 'internal_medicine_clinic',
+    SpecialtyClinicType.nutrition => 'nutrition_clinic',
+    SpecialtyClinicType.plasticSurgery => 'plastic_surgery_clinic',
+    SpecialtyClinicType.cardiovascular => 'cardiovascular_clinic',
+    SpecialtyClinicType.vascularSurgery => 'vascular_surgery_clinic',
+    SpecialtyClinicType.dermatology => 'dermatology_clinic',
+    SpecialtyClinicType.neurosurgery => 'neurosurgery_clinic',
+  };
 
   SpecialtyClinicPatient copyWithDermatology(DermatologyExam dermatology) =>
       SpecialtyClinicPatient.fromJson({
@@ -192,6 +347,7 @@ class SpecialtyClinicPatient {
       'nutrition_clinic' => SpecialtyClinicType.nutrition,
       'plastic_surgery_clinic' => SpecialtyClinicType.plasticSurgery,
       'cardiovascular_clinic' => SpecialtyClinicType.cardiovascular,
+      'vascular_surgery_clinic' => SpecialtyClinicType.vascularSurgery,
       'dermatology_clinic' => SpecialtyClinicType.dermatology,
       'neurosurgery_clinic' => SpecialtyClinicType.neurosurgery,
       _ => throw FormatException('Unknown specialty clinic service: $service'),
@@ -252,7 +408,27 @@ class SpecialtyClinicPatient {
             ),
           )
           .toList(),
+      complaintImagePaths:
+          (details['complaint_image_paths'] as List? ?? const [])
+              .whereType<String>()
+              .toList(),
+      medicalTestImagePaths:
+          (details['medical_test_image_paths'] as List? ?? const [])
+              .whereType<String>()
+              .toList(),
+      medicalScanImagePaths:
+          (details['medical_scan_image_paths'] as List? ?? const [])
+              .whereType<String>()
+              .toList(),
       dermatology: DermatologyExam.fromJson(details['dermatology']),
+      visitType: details['visit_type'] as String? ?? '',
+      visits: (details['visits'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (visit) =>
+                SpecialtyVisitRecord.fromJson(Map<String, dynamic>.from(visit)),
+          )
+          .toList(),
     );
   }
 
@@ -295,7 +471,12 @@ class SpecialtyClinicPatient {
     'photo_comparisons': [
       for (final comparison in photoComparisons) comparison.toJson(),
     ],
+    'complaint_image_paths': complaintImagePaths,
+    'medical_test_image_paths': medicalTestImagePaths,
+    'medical_scan_image_paths': medicalScanImagePaths,
     'dermatology': dermatology.toJson(),
+    'visit_type': visitType,
+    'visits': [for (final visit in visits) visit.toJson()],
   };
 }
 
@@ -305,11 +486,34 @@ class SpecialtyClinicPatientFormPage extends StatefulWidget {
     required this.type,
     this.isArabic = true,
     this.clinicName,
-  });
+    this.medicationSuggestions = const [],
+    this.patient,
+    this.newVisit = false,
+  }) : assert(!newVisit || patient != null);
 
   final SpecialtyClinicType type;
   final bool isArabic;
   final String? clinicName;
+  final List<String> medicationSuggestions;
+
+  /// The file being edited, or `null` when creating a new one.
+  final SpecialtyClinicPatient? patient;
+
+  /// Records a new visit on [patient] instead of editing the current one.
+  final bool newVisit;
+
+  /// Display label for a condition, which is stored by its English name.
+  static String conditionLabel(
+    SpecialtyClinicType type,
+    String value, {
+    required bool isArabic,
+  }) {
+    for (final (ar, en)
+        in _SpecialtyClinicPatientFormPageState._conditions[type]!) {
+      if (en == value) return isArabic ? ar : en;
+    }
+    return value;
+  }
 
   @override
   State<SpecialtyClinicPatientFormPage> createState() =>
@@ -320,6 +524,49 @@ class _SpecialtyClinicPatientFormPageState
     extends State<SpecialtyClinicPatientFormPage> {
   static const _dermatologyService = 'dermatology_clinic';
   static const _dermatologyComplaintField = 'dermatology_complaints';
+  static const _vascularService = 'vascular_surgery_clinic';
+  static const _vascularHistoryField = 'vascular_medical_history';
+  static const _vascularAssessmentField = 'vascular_clinical_assessment';
+  static const _vascularMedicationField = 'vascular_medications';
+  static const _vascularPlanField = 'vascular_care_plan_templates';
+  static const _vascularHistoryOptions = <(String, String)>[
+    ('ارتفاع ضغط الدم', 'Hypertension'),
+    ('السكري', 'Diabetes'),
+    ('مرض الشرايين التاجية', 'Coronary artery disease'),
+    ('السكتة الدماغية السابقة', 'Previous stroke'),
+    ('جلطة سابقة', 'Previous thrombosis'),
+    ('أمراض الكلى', 'Kidney disease'),
+    ('اضطراب النزف أو التجلط', 'Bleeding or clotting disorder'),
+    ('مميعات الدم', 'Anticoagulant therapy'),
+    ('المدخنون', 'Smoking'),
+    ('خلل دهون الدم', 'Dyslipidemia'),
+  ];
+  static const _vascularAssessmentOptions = <(String, String)>[
+    ('ألم الطرف عند المشي', 'Leg pain while walking'),
+    ('ألم الطرف أثناء الراحة', 'Rest pain'),
+    ('تورم طرف سفلي', 'Lower limb swelling'),
+    ('برودة أو زرقة الطرف', 'Cold or blue limb'),
+    ('ضعف نبضات الطرف', 'Weak peripheral pulses'),
+    ('قرحة أو جرح مزمن', 'Chronic wound or ulcer'),
+    ('تنمل الطرف', 'Leg numbness'),
+    ('تغير لون الجلد', 'Skin discoloration'),
+    ('دوالي بارزة', 'Visible varicose veins'),
+    ('فقد نبض غائب', 'Absent pulse'),
+    ('علامات جلطه حادة', 'Signs of acute thrombosis'),
+  ];
+  static const _vascularComplaintOptions = <(String, String)>[
+    ('ألم الطرف عند المشي', 'Leg pain while walking'),
+    ('ألم الطرف أثناء الراحة', 'Rest pain'),
+    ('تورم الطرف السفلي', 'Lower limb swelling'),
+    ('خدر أو تنمل الطرف', 'Limb numbness or tingling'),
+    ('برودة الطرف', 'Cold limb'),
+    ('تغير لون الطرف', 'Limb color change'),
+    ('قرحة أو جرح طرفي', 'Leg or foot ulcer'),
+    ('دوالي بالساق', 'Leg varicose veins'),
+    ('تورم وريدي', 'Venous swelling'),
+    ('خثرة وريدية عميقة', 'Deep vein thrombosis'),
+    ('عدم التحمل أو ضعف المشي', 'Walking limitation or weakness'),
+  ];
   static const _dermatologyComplaints = <(String, String)>[
     ('حب الشباب', 'Acne'),
     ('حساسية جلدية', 'Skin allergy'),
@@ -378,6 +625,14 @@ class _SpecialtyClinicPatientFormPageState
       ('اضطراب ضربات القلب', 'Arrhythmia'),
       ('مرض الشرايين الطرفية', 'Peripheral artery disease'),
       ('جلطات سابقة', 'Previous blood clots'),
+    ],
+    SpecialtyClinicType.vascularSurgery: [
+      ('مرض الشرايين الطرفية', 'Peripheral artery disease'),
+      ('دوالي الأوردة', 'Varicose veins'),
+      ('خثار وريدي عميق', 'Deep vein thrombosis'),
+      ('أم الدم', 'Aneurysm'),
+      ('قرحة أو جرح وعائي مزمن', 'Chronic vascular wound or ulcer'),
+      ('اعتلال قصور الوريد المزمن', 'Chronic venous insufficiency'),
     ],
     SpecialtyClinicType.dermatology: [
       ('إكزيما', 'Eczema'),
@@ -443,6 +698,7 @@ class _SpecialtyClinicPatientFormPageState
   final _anesthesiaHistory = TextEditingController();
   final _allergies = TextEditingController();
   final _medications = TextEditingController();
+  final _medicationsFocus = FocusNode();
   final _previousWeightTreatments = TextEditingController();
   final _dietHistory = TextEditingController();
   final _activity = TextEditingController();
@@ -456,6 +712,7 @@ class _SpecialtyClinicPatientFormPageState
   DateTime? _followUpDate;
   String? _sex;
   String? _smokingStatus;
+  String _visitType = '';
   String? _ageError;
   bool _ageExpanded = false;
   bool _sameWhatsappAsPhone = true;
@@ -497,6 +754,10 @@ class _SpecialtyClinicPatientFormPageState
           'عيادة القلب والأوعية الدموية',
           'Cardiovascular Clinic',
         ),
+        SpecialtyClinicType.vascularSurgery => tr(
+          'عيادة جراحة الأوعية الدموية',
+          'Vascular Surgery Clinic',
+        ),
         SpecialtyClinicType.dermatology => tr(
           'عيادة الجلدية',
           'Dermatology Clinic',
@@ -527,6 +788,10 @@ class _SpecialtyClinicPatientFormPageState
     SpecialtyClinicType.cardiovascular => tr(
       'الشكوى القلبية والعلامات الحيوية والتاريخ المرضي',
       'Cardiovascular concerns, vital signs, and medical history',
+    ),
+    SpecialtyClinicType.vascularSurgery => tr(
+      'شكوى الأوعية والألم أو التورم والتاريخ الصحي والجراحي',
+      'Vascular symptoms, pain or swelling, and medical/surgical history',
     ),
     SpecialtyClinicType.dermatology => tr(
       'الشكوى الجلدية والحساسية والتاريخ المرضي',
@@ -559,6 +824,10 @@ class _SpecialtyClinicPatientFormPageState
       'تذكير توثيقي: سجّل العلامات الحيوية والأدوية والحساسية والأعراض التحذيرية، وصعّد الحالات العاجلة للتقييم المناسب.',
       'Documentation tip: record vital signs, medicines, allergies, and warning symptoms; escalate urgent cases for appropriate assessment.',
     ),
+    SpecialtyClinicType.vascularSurgery => tr(
+      'تذكير توثيقي: سجّل موضع الشكوى وشدة الألم والتورم وجرحيات الأطراف والتاريخ الوعائي والأدوية المضادة للتخثر، وصعّد علامات نقص التروية أو الجلطة الحادة.',
+      'Documentation tip: document symptom location, pain, swelling, limb wounds, vascular history, and anticoagulants; escalate acute ischemia or thrombosis signs.',
+    ),
     SpecialtyClinicType.dermatology => tr(
       'تذكير توثيقي: وثّق بداية الأعراض ومواقعها والعلاجات السابقة والحساسيات المعروفة.',
       'Documentation tip: document symptom onset and location, prior treatments, and known allergies.',
@@ -575,6 +844,7 @@ class _SpecialtyClinicPatientFormPageState
     SpecialtyClinicType.nutrition => const Color(0xFF4A8B42),
     SpecialtyClinicType.plasticSurgery => const Color(0xFFB05D8C),
     SpecialtyClinicType.cardiovascular => const Color(0xFFD94B58),
+    SpecialtyClinicType.vascularSurgery => const Color(0xFF397A98),
     SpecialtyClinicType.dermatology => const Color(0xFF588C78),
     SpecialtyClinicType.neurosurgery => const Color(0xFF6574B8),
   };
@@ -585,6 +855,7 @@ class _SpecialtyClinicPatientFormPageState
     SpecialtyClinicType.nutrition => const Color(0xFF326D32),
     SpecialtyClinicType.plasticSurgery => const Color(0xFF713858),
     SpecialtyClinicType.cardiovascular => const Color(0xFF8F2639),
+    SpecialtyClinicType.vascularSurgery => const Color(0xFF1E4C66),
     SpecialtyClinicType.dermatology => const Color(0xFF315D50),
     SpecialtyClinicType.neurosurgery => const Color(0xFF3B477C),
   };
@@ -596,6 +867,7 @@ class _SpecialtyClinicPatientFormPageState
     SpecialtyClinicType.plasticSurgery =>
       Icons.face_retouching_natural_outlined,
     SpecialtyClinicType.cardiovascular => Icons.favorite_border_rounded,
+    SpecialtyClinicType.vascularSurgery => Icons.bloodtype_outlined,
     SpecialtyClinicType.dermatology => Icons.spa_outlined,
     SpecialtyClinicType.neurosurgery => Icons.psychology_outlined,
   };
@@ -605,11 +877,77 @@ class _SpecialtyClinicPatientFormPageState
   @override
   void initState() {
     super.initState();
-    if (widget.type == SpecialtyClinicType.dermatology) {
-      CustomFieldOptions.instance.load(_dermatologyService).then((_) {
+    if (widget.type == SpecialtyClinicType.dermatology ||
+        widget.type == SpecialtyClinicType.vascularSurgery) {
+      final service = widget.type == SpecialtyClinicType.dermatology
+          ? _dermatologyService
+          : _vascularService;
+      CustomFieldOptions.instance.load(service).then((_) {
         if (mounted) setState(() {});
       });
     }
+    if (widget.type == SpecialtyClinicType.vascularSurgery) {
+      _visitType = 'exam';
+    }
+    final patient = widget.patient;
+    if (patient != null) _restore(patient);
+  }
+
+  void _restore(SpecialtyClinicPatient patient) {
+    _name.text = patient.name;
+    _phone.text = patient.phone;
+    _sameWhatsappAsPhone =
+        patient.whatsapp.isEmpty || patient.whatsapp == patient.phone;
+    _whatsapp.text = _sameWhatsappAsPhone ? patient.phone : patient.whatsapp;
+    _ageYears.text = patient.ageYears;
+    _ageMonths.text = patient.ageMonths;
+    _ageDays.text = patient.ageDays;
+    _address.text = patient.address;
+    _birthDate = patient.birthDate;
+    _sex = patient.sex.isEmpty ? null : patient.sex;
+    _weight.text = patient.weight;
+    _height.text = patient.height;
+    _waist.text = patient.waist;
+    _hipCircumference.text = patient.hipCircumference;
+    _medicalHistory.text = patient.medicalHistory;
+    _previousSurgeries.text = patient.previousSurgeries;
+    _anesthesiaHistory.text = patient.anesthesiaHistory;
+    _smokingStatus = patient.smokingStatus.isEmpty
+        ? null
+        : patient.smokingStatus;
+    _allergies.text = patient.allergies;
+    _medications.text = patient.medications;
+    _previousWeightTreatments.text = patient.previousWeightTreatments;
+    _dietHistory.text = patient.dietHistory;
+    _activity.text = patient.activity;
+    _goal.text = patient.goal;
+    for (var i = 0; i < _conditionOptions.length; i++) {
+      if (patient.conditions.contains(_conditionOptions[i].$2)) {
+        _selectedConditions.add(i);
+      }
+    }
+    for (var i = 0; i < _plasticMedicalHistoryFlags.length; i++) {
+      if (patient.medicalHistoryFlags.contains(
+        _plasticMedicalHistoryFlags[i].$2,
+      )) {
+        _selectedMedicalHistoryFlags.add(i);
+      }
+    }
+    if (widget.newVisit) {
+      _visitType = 'follow_up';
+      _weight.clear();
+      return;
+    }
+    _visitType = patient.visitType.isEmpty ? _visitType : patient.visitType;
+    _complaint.text = _complaintDetails.restore(patient.complaint);
+    _bloodPressure.text = patient.bloodPressure;
+    _pulse.text = patient.pulse;
+    _temperature.text = patient.temperature;
+    _oxygenSaturation.text = patient.oxygenSaturation;
+    _bloodGlucose.text = patient.bloodGlucose;
+    _assessment.text = patient.assessment;
+    _plan.text = patient.plan;
+    _followUpDate = patient.followUpDate;
   }
 
   @override
@@ -656,11 +994,49 @@ class _SpecialtyClinicPatientFormPageState
       controller.dispose();
     }
     _complaintDetails.dispose();
+    _medicationsFocus.dispose();
     super.dispose();
   }
 
-  SpecialtyClinicPatient _buildPatient() => SpecialtyClinicPatient(
+  SpecialtyClinicPatient _buildPatient() {
+    final existing = widget.patient;
+    final draft = _sheetPatient();
+    final visits = widget.type == SpecialtyClinicType.vascularSurgery
+        ? _visitsFor(draft)
+        : existing?.visits ?? const <SpecialtyVisitRecord>[];
+    final patient = SpecialtyClinicPatient.fromJson({
+      'id': existing?.id,
+      'patient_name': draft.name,
+      'service': draft._serviceKey,
+      'created_at': existing?.createdAt?.toIso8601String(),
+      'details': {
+        ...draft.toJson(),
+        'visits': [for (final visit in visits) visit.toJson()],
+      },
+    });
+    return existing == null ? patient : patient.withAttachmentsFrom(existing);
+  }
+
+  List<SpecialtyVisitRecord> _visitsFor(SpecialtyClinicPatient draft) {
+    final existing = widget.patient;
+    final now = DateTime.now();
+    if (existing == null) {
+      return [SpecialtyVisitRecord.fromPatient(draft, date: now)];
+    }
+    final history = existing.visitHistory;
+    if (widget.newVisit) {
+      return [SpecialtyVisitRecord.fromPatient(draft, date: now), ...history];
+    }
+    // Editing corrects the latest visit rather than adding another one.
+    return [
+      SpecialtyVisitRecord.fromPatient(draft, date: history.first.date),
+      ...history.skip(1),
+    ];
+  }
+
+  SpecialtyClinicPatient _sheetPatient() => SpecialtyClinicPatient(
     type: widget.type,
+    visitType: _visitType,
     name: _name.text.trim(),
     phone: _phone.text.trim(),
     age: _ageDescription,
@@ -717,7 +1093,7 @@ class _SpecialtyClinicPatientFormPageState
             familyHistory: _familyHistory.text.trim(),
             pastHistory: _pastHistory.text.trim(),
           )
-        : const DermatologyExam(),
+        : widget.patient?.dermatology ?? const DermatologyExam(),
   );
 
   Widget _chipGroup(
@@ -836,7 +1212,7 @@ class _SpecialtyClinicPatientFormPageState
     ),
   ];
 
-  void _save() {
+  Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (!isValidBloodPressure(_bloodPressure.text)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -856,16 +1232,210 @@ class _SpecialtyClinicPatientFormPageState
       });
       return;
     }
-    Navigator.of(context).pop(_buildPatient());
+    if (widget.type == SpecialtyClinicType.vascularSurgery) {
+      for (final item in _splitItems(_medications.text)) {
+        try {
+          await CustomFieldOptions.instance.add(
+            _vascularService,
+            _vascularMedicationField,
+            item,
+          );
+        } on Object {
+          // Keep saving the patient even if a suggestion cannot be shared.
+        }
+      }
+    }
+    if (mounted) Navigator.of(context).pop(_buildPatient());
   }
 
   String get _ageDescription => [
-    if (_ageYears.text.trim().isNotEmpty) '${_ageYears.text.trim()} Years',
-    if (_ageMonths.text.trim().isNotEmpty) '${_ageMonths.text.trim()} Months',
-    if (_ageDays.text.trim().isNotEmpty) '${_ageDays.text.trim()} Days',
+    if (widget.type == SpecialtyClinicType.vascularSurgery &&
+        _ageYears.text.trim().isNotEmpty)
+      '${_ageYears.text.trim()} Years',
+    if (widget.type != SpecialtyClinicType.vascularSurgery) ...[
+      if (_ageYears.text.trim().isNotEmpty) '${_ageYears.text.trim()} Years',
+      if (_ageMonths.text.trim().isNotEmpty) '${_ageMonths.text.trim()} Months',
+      if (_ageDays.text.trim().isNotEmpty) '${_ageDays.text.trim()} Days',
+    ],
   ].join(', ');
 
   String get _bloodPressureValue => normalizeBloodPressure(_bloodPressure.text);
+
+  List<(String, String)> get _vascularPlanTemplates {
+    final templates = <(String, String)>[];
+    for (final value in CustomFieldOptions.instance.of(
+      _vascularService,
+      _vascularPlanField,
+    )) {
+      try {
+        final data = jsonDecode(value);
+        if (data is Map && data['name'] is String && data['plan'] is String) {
+          templates.add((data['name'] as String, data['plan'] as String));
+          continue;
+        }
+      } on FormatException {
+        // Older values may contain the plan directly.
+      }
+      templates.add((value, value));
+    }
+    return templates;
+  }
+
+  Future<void> _saveVascularPlanTemplate() async {
+    if (_plan.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr('اكتب الخطة أولاً ثم احفظها كقالب.', 'Enter a plan first.'),
+          ),
+        ),
+      );
+      return;
+    }
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('حفظ قالب الخطة', 'Save plan template')),
+        content: TextField(
+          key: const Key('vascular-plan-template-name'),
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: tr('اسم القالب', 'Template name'),
+          ),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (value) => Navigator.pop(dialogContext, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tr('إلغاء', 'Cancel')),
+          ),
+          FilledButton(
+            key: const Key('vascular-plan-template-confirm'),
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: Text(tr('حفظ القالب', 'Save template')),
+          ),
+        ],
+      ),
+    );
+    final templateName = name?.trim() ?? '';
+    if (templateName.isEmpty || !mounted) return;
+    try {
+      await CustomFieldOptions.instance.add(
+        _vascularService,
+        _vascularPlanField,
+        jsonEncode({'name': templateName, 'plan': _plan.text.trim()}),
+        reportErrors: true,
+      );
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr('تم حفظ قالب الخطة.', 'The plan template was saved.'),
+            ),
+          ),
+        );
+      }
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('تعذر حفظ القالب: $error', 'Save failed: $error')),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _selectVascularPlanTemplate() async {
+    final templates = _vascularPlanTemplates;
+    if (templates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              'لا توجد قوالب بعد. اكتب خطة واحفظها كقالب.',
+              'No templates yet. Save the current plan as a template.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final selected = await showModalBottomSheet<(String, String)>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        children: [
+          Text(
+            tr('اختر قالب الخطة', 'Choose a plan template'),
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 10),
+          for (final template in templates)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                key: Key('vascular-plan-template-${template.$1}'),
+                leading: const Icon(Icons.description_outlined),
+                title: Text(
+                  template.$1,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(template.$2, maxLines: 2),
+                onTap: () => Navigator.pop(sheetContext, template),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (selected != null && mounted) {
+      setState(() => _plan.text = selected.$2);
+    }
+  }
+
+  Widget _vascularPlanEditor() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _field(
+        _plan,
+        _planLabel,
+        Icons.checklist_rounded,
+        lines: 3,
+        fieldKey: const Key('vascular-plan-field'),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            key: const Key('vascular-plan-template-picker'),
+            onPressed: _selectVascularPlanTemplate,
+            icon: const Icon(Icons.folder_open_outlined, size: 19),
+            label: Text(
+              tr(
+                'قوالب الخطة (${_vascularPlanTemplates.length})',
+                'Plan templates (${_vascularPlanTemplates.length})',
+              ),
+            ),
+          ),
+          TextButton.icon(
+            key: const Key('vascular-plan-template-add'),
+            onPressed: _saveVascularPlanTemplate,
+            icon: const Icon(Icons.add_task_rounded, size: 19),
+            label: Text(tr('حفظ كقالب', 'Save as template')),
+          ),
+        ],
+      ),
+    ],
+  );
 
   Widget _bloodPressurePair() => _field(
     _bloodPressure,
@@ -1152,6 +1722,7 @@ class _SpecialtyClinicPatientFormPageState
     required String field,
     required List<(String, String)> base,
     required TextEditingController target,
+    String service = _dermatologyService,
   }) async {
     final selected = _splitItems(target.text);
     void sync() => target.text = selected.join('، ');
@@ -1161,7 +1732,7 @@ class _SpecialtyClinicPatientFormPageState
         builder: (context, setDialogState) {
           final options = <String>{
             for (final item in base) tr(item.$1, item.$2),
-            ...CustomFieldOptions.instance.of(_dermatologyService, field),
+            ...CustomFieldOptions.instance.of(service, field),
             ...selected,
           };
           return AlertDialog(
@@ -1213,7 +1784,7 @@ class _SpecialtyClinicPatientFormPageState
                       setState(() {});
                       try {
                         await CustomFieldOptions.instance.add(
-                          _dermatologyService,
+                          service,
                           field,
                           value,
                         );
@@ -1247,6 +1818,7 @@ class _SpecialtyClinicPatientFormPageState
     required String field,
     required List<(String, String)> base,
     required TextEditingController target,
+    String service = _dermatologyService,
   }) => InkWell(
     key: fieldKey,
     onTap: () => _pickDermatologyItems(
@@ -1254,6 +1826,7 @@ class _SpecialtyClinicPatientFormPageState
       field: field,
       base: base,
       target: target,
+      service: service,
     ),
     borderRadius: BorderRadius.circular(14),
     child: InputDecorator(
@@ -1274,7 +1847,154 @@ class _SpecialtyClinicPatientFormPageState
     ),
   );
 
+  Widget _vascularPicker({
+    required Key fieldKey,
+    required String label,
+    required IconData icon,
+    required String field,
+    required List<(String, String)> base,
+    required TextEditingController target,
+  }) => _dermatologyPicker(
+    fieldKey: fieldKey,
+    label: label,
+    icon: icon,
+    field: field,
+    base: base,
+    target: target,
+    service: _vascularService,
+  );
+
+  Widget _visitTypeSelector() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _caption(tr('نوع الزيارة', 'Visit type')),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final (value, ar, en) in const [
+            ('exam', 'كشف', 'Examination'),
+            ('follow_up', 'متابعة', 'Follow-up'),
+            ('other', 'أخرى', 'Other'),
+          ])
+            KeyedSubtree(
+              key: Key('vascular-visit-type-$value'),
+              child: _pill(
+                tr(ar, en),
+                selected: _visitType == value,
+                onTap: () => setState(() => _visitType = value),
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  Widget _buildVascularMedicationField() {
+    final known = <String>{
+      'أسبيرين',
+      'كلوبيدوجريل',
+      'وارفارين',
+      'أبكسابان',
+      'ريفاروكسبان',
+      'دابيجاتران',
+      'إنوكسبارين',
+      'أتورفاستاتين',
+      'روسوفاستاتين',
+      'كارفيديلول',
+      'لوسارتان',
+      'أملوديبين',
+      'ميتفورمين',
+      for (final value in widget.medicationSuggestions)
+        for (final item in _splitItems(value)) item,
+      ...CustomFieldOptions.instance.of(
+        _vascularService,
+        _vascularMedicationField,
+      ),
+    };
+    // Text after the last separator is the medicine still being typed.
+    String lastItem(String text) => text.split(RegExp('[،,]')).last.trim();
+    return RawAutocomplete<String>(
+      textEditingController: _medications,
+      focusNode: _medicationsFocus,
+      optionsBuilder: (textEditingValue) {
+        final query = lastItem(textEditingValue.text).toLowerCase();
+        if (query.isEmpty) return known.take(12);
+        return known.where((option) => option.toLowerCase().contains(query));
+      },
+      // Picking a suggestion appends it instead of replacing the whole list.
+      displayStringForOption: (option) {
+        final text = _medications.text;
+        final separator = text.lastIndexOf(RegExp('[،,]'));
+        final kept = _splitItems(
+          separator < 0 ? '' : text.substring(0, separator),
+        );
+        final last = lastItem(text);
+        if (last.isNotEmpty &&
+            !option.toLowerCase().contains(last.toLowerCase())) {
+          kept.add(last);
+        }
+        if (!kept.contains(option)) kept.add(option);
+        return kept.join('، ');
+      },
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220, maxWidth: 360),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [
+                for (final option in options)
+                  ListTile(
+                    dense: true,
+                    title: Text(option),
+                    onTap: () => onSelected(option),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+        return TextField(
+          key: const Key('vascular-medications'),
+          controller: controller,
+          focusNode: focusNode,
+          minLines: 2,
+          maxLines: 3,
+          onSubmitted: (_) => onFieldSubmitted(),
+          decoration: InputDecoration(
+            labelText: tr('الأدوية الحالية', 'Current medications'),
+            prefixIcon: Icon(
+              Icons.medication_outlined,
+              size: 19,
+              color: _accent,
+            ),
+            filled: true,
+            fillColor: const Color(0xFFF7F9FC),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _complaintField() {
+    if (widget.type == SpecialtyClinicType.vascularSurgery) {
+      return _vascularPicker(
+        fieldKey: const Key('vascular-complaint'),
+        label: tr('الشكوى الوعائية', 'Vascular complaint'),
+        icon: Icons.notes_rounded,
+        field: 'vascular_complaints',
+        base: _vascularComplaintOptions,
+        target: _complaint,
+      );
+    }
     if (widget.type != SpecialtyClinicType.dermatology) {
       return _field(
         _complaint,
@@ -1495,7 +2215,11 @@ class _SpecialtyClinicPatientFormPageState
         foregroundColor: Colors.white,
         elevation: 0,
         title: Text(
-          tr('ملف مريض جديد', 'New patient file'),
+          widget.newVisit
+              ? tr('تسجيل زيارة جديدة', 'Record new visit')
+              : widget.patient != null
+              ? tr('تعديل ملف المريض', 'Edit patient file')
+              : tr('ملف مريض جديد', 'New patient file'),
           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
         ),
         flexibleSpace: DecoratedBox(
@@ -1524,119 +2248,148 @@ class _SpecialtyClinicPatientFormPageState
               children: [
                 _hero(),
                 const SizedBox(height: 16),
-                _section(
-                  Icons.person_outline_rounded,
-                  tr('بيانات المريض', 'Patient details'),
-                  [
-                    if (widget.type == SpecialtyClinicType.plasticSurgery) ...[
-                      _field(
-                        _name,
-                        tr('اسم المريض', 'Patient name'),
-                        Icons.badge_outlined,
-                        required: true,
-                        fieldKey: const Key('specialty-patient-name'),
-                      ),
-                      _ageInput(),
-                      _pair(
+                if (widget.newVisit)
+                  _section(Icons.person_outline_rounded, widget.patient!.name, [
+                    _caption(widget.patient!.formattedAge),
+                  ])
+                else
+                  _section(
+                    Icons.person_outline_rounded,
+                    tr('بيانات المريض', 'Patient details'),
+                    [
+                      if (widget.type ==
+                          SpecialtyClinicType.plasticSurgery) ...[
                         _field(
-                          _phone,
-                          tr('رقم الهاتف', 'Phone number'),
-                          Icons.phone_outlined,
-                          keyboard: TextInputType.phone,
-                          fieldKey: const Key('plastic-phone'),
-                          onChanged: _phoneChanged,
+                          _name,
+                          tr('اسم المريض', 'Patient name'),
+                          Icons.badge_outlined,
+                          required: true,
+                          fieldKey: const Key('specialty-patient-name'),
                         ),
-                        _field(
-                          _whatsapp,
-                          tr('رقم واتساب', 'WhatsApp number'),
-                          Icons.chat_outlined,
-                          keyboard: TextInputType.phone,
-                          fieldKey: const Key('plastic-whatsapp'),
-                          onChanged: _whatsappChanged,
-                        ),
-                      ),
-                      _sameWhatsappToggle(),
-                      _field(
-                        _address,
-                        tr('العنوان', 'Address'),
-                        Icons.location_on_outlined,
-                        lines: 2,
-                        fieldKey: const Key('plastic-address'),
-                      ),
-                    ] else ...[
-                      _field(
-                        _name,
-                        tr('اسم المريض', 'Patient name'),
-                        Icons.badge_outlined,
-                        required: true,
-                        fieldKey: const Key('specialty-patient-name'),
-                      ),
-                      _ageInput(),
-                      _pair(
-                        _field(
-                          _phone,
-                          tr('رقم الهاتف', 'Phone number'),
-                          Icons.phone_outlined,
-                          keyboard: TextInputType.phone,
-                          fieldKey: const Key('specialty-phone'),
-                          onChanged: _phoneChanged,
-                        ),
-                        _field(
-                          _whatsapp,
-                          tr('رقم واتساب', 'WhatsApp number'),
-                          Icons.chat_outlined,
-                          keyboard: TextInputType.phone,
-                          fieldKey: const Key('specialty-whatsapp'),
-                          onChanged: _whatsappChanged,
-                        ),
-                      ),
-                      _sameWhatsappToggle(),
-                      _field(
-                        _address,
-                        tr('العنوان', 'Address'),
-                        Icons.location_on_outlined,
-                        lines: 2,
-                        fieldKey: const Key('specialty-address'),
-                      ),
-                      _dateTile(
-                        label: tr(
-                          'تاريخ الميلاد (اختياري)',
-                          'Date of birth (optional)',
-                        ),
-                        value: _birthDate,
-                        onTap: () => _pickDate(followUp: false),
-                        icon: Icons.cake_outlined,
-                      ),
-                      _caption(tr('النوع (اختياري)', 'Sex (optional)')),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _pill(
-                            tr('ذكر', 'Male'),
-                            selected: _sex == 'male',
-                            onTap: () => setState(() => _sex = 'male'),
+                        if (widget.type == SpecialtyClinicType.vascularSurgery)
+                          _field(
+                            _ageYears,
+                            tr('العمر بالسنوات', 'Age in years'),
+                            Icons.cake_outlined,
+                            digitsOnly: true,
+                            fieldKey: const Key('vascular-age-years'),
+                          )
+                        else
+                          _ageInput(),
+                        _pair(
+                          _field(
+                            _phone,
+                            tr('رقم الهاتف', 'Phone number'),
+                            Icons.phone_outlined,
+                            keyboard: TextInputType.phone,
+                            fieldKey: const Key('plastic-phone'),
+                            onChanged: _phoneChanged,
                           ),
-                          _pill(
-                            tr('أنثى', 'Female'),
-                            selected: _sex == 'female',
-                            onTap: () => setState(() => _sex = 'female'),
+                          _field(
+                            _whatsapp,
+                            tr('رقم واتساب', 'WhatsApp number'),
+                            Icons.chat_outlined,
+                            keyboard: TextInputType.phone,
+                            fieldKey: const Key('plastic-whatsapp'),
+                            onChanged: _whatsappChanged,
                           ),
-                          _pill(
-                            tr('غير محدد', 'Not recorded'),
-                            selected: _sex == 'unknown',
-                            onTap: () => setState(() => _sex = 'unknown'),
+                        ),
+                        _sameWhatsappToggle(),
+                        _field(
+                          _address,
+                          tr('العنوان', 'Address'),
+                          Icons.location_on_outlined,
+                          lines: 2,
+                          fieldKey: const Key('plastic-address'),
+                        ),
+                      ] else ...[
+                        _field(
+                          _name,
+                          tr('اسم المريض', 'Patient name'),
+                          Icons.badge_outlined,
+                          required: true,
+                          fieldKey: const Key('specialty-patient-name'),
+                        ),
+                        if (widget.type == SpecialtyClinicType.vascularSurgery)
+                          _field(
+                            _ageYears,
+                            tr('العمر بالسنوات', 'Age in years'),
+                            Icons.cake_outlined,
+                            digitsOnly: true,
+                            fieldKey: const Key('vascular-age-years'),
+                          )
+                        else
+                          _ageInput(),
+                        _pair(
+                          _field(
+                            _phone,
+                            tr('رقم الهاتف', 'Phone number'),
+                            Icons.phone_outlined,
+                            keyboard: TextInputType.phone,
+                            fieldKey: const Key('specialty-phone'),
+                            onChanged: _phoneChanged,
+                          ),
+                          _field(
+                            _whatsapp,
+                            tr('رقم واتساب', 'WhatsApp number'),
+                            Icons.chat_outlined,
+                            keyboard: TextInputType.phone,
+                            fieldKey: const Key('specialty-whatsapp'),
+                            onChanged: _whatsappChanged,
+                          ),
+                        ),
+                        _sameWhatsappToggle(),
+                        _field(
+                          _address,
+                          tr('العنوان', 'Address'),
+                          Icons.location_on_outlined,
+                          lines: 2,
+                          fieldKey: const Key('specialty-address'),
+                        ),
+                        if (widget.type !=
+                            SpecialtyClinicType.vascularSurgery) ...[
+                          _dateTile(
+                            label: tr(
+                              'تاريخ الميلاد (اختياري)',
+                              'Date of birth (optional)',
+                            ),
+                            value: _birthDate,
+                            onTap: () => _pickDate(followUp: false),
+                            icon: Icons.cake_outlined,
+                          ),
+                          _caption(tr('النوع (اختياري)', 'Sex (optional)')),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              _pill(
+                                tr('ذكر', 'Male'),
+                                selected: _sex == 'male',
+                                onTap: () => setState(() => _sex = 'male'),
+                              ),
+                              _pill(
+                                tr('أنثى', 'Female'),
+                                selected: _sex == 'female',
+                                onTap: () => setState(() => _sex = 'female'),
+                              ),
+                              _pill(
+                                tr('غير محدد', 'Not recorded'),
+                                selected: _sex == 'unknown',
+                                onTap: () => setState(() => _sex = 'unknown'),
+                              ),
+                            ],
                           ),
                         ],
-                      ),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
                 if (widget.type != SpecialtyClinicType.plasticSurgery)
                   _section(
                     Icons.chat_bubble_outline_rounded,
                     tr('سبب الزيارة', 'Visit concern'),
                     [
+                      if (widget.type == SpecialtyClinicType.vascularSurgery)
+                        _visitTypeSelector(),
                       _complaintField(),
                       ComplaintDetailsFields(
                         controller: _complaintDetails,
@@ -1704,18 +2457,31 @@ class _SpecialtyClinicPatientFormPageState
                   Icons.fact_check_outlined,
                   tr('تقييم الطبيب والخطة', 'Clinician assessment & plan'),
                   [
-                    _field(
-                      _assessment,
-                      tr('التقييم السريري', 'Clinical assessment'),
-                      Icons.assignment_outlined,
-                      lines: 3,
-                    ),
-                    _field(
-                      _plan,
-                      _planLabel,
-                      Icons.checklist_rounded,
-                      lines: 3,
-                    ),
+                    if (widget.type == SpecialtyClinicType.vascularSurgery)
+                      _vascularPicker(
+                        fieldKey: const Key('vascular-clinical-assessment'),
+                        label: tr('التقييم السريري', 'Clinical assessment'),
+                        icon: Icons.assignment_outlined,
+                        field: _vascularAssessmentField,
+                        base: _vascularAssessmentOptions,
+                        target: _assessment,
+                      )
+                    else
+                      _field(
+                        _assessment,
+                        tr('التقييم السريري', 'Clinical assessment'),
+                        Icons.assignment_outlined,
+                        lines: 3,
+                      ),
+                    if (widget.type == SpecialtyClinicType.vascularSurgery)
+                      _vascularPlanEditor()
+                    else
+                      _field(
+                        _plan,
+                        _planLabel,
+                        Icons.checklist_rounded,
+                        lines: 3,
+                      ),
                     _dateTile(
                       label: tr(
                         'موعد المتابعة (اختياري)',
@@ -1757,6 +2523,10 @@ class _SpecialtyClinicPatientFormPageState
       'التاريخ القلبي والأمراض المصاحبة',
       'Cardiovascular history & comorbidities',
     ),
+    SpecialtyClinicType.vascularSurgery => tr(
+      'التاريخ الوعائي والأمراض والجراحات السابقة',
+      'Vascular, medical, and previous surgical history',
+    ),
     SpecialtyClinicType.dermatology => tr(
       'التاريخ الجلدي والحالات المصاحبة',
       'Dermatologic history & related conditions',
@@ -1782,6 +2552,10 @@ class _SpecialtyClinicPatientFormPageState
       'Plan / referrals',
     ),
     SpecialtyClinicType.cardiovascular => tr('الخطة العلاجية', 'Care plan'),
+    SpecialtyClinicType.vascularSurgery => tr(
+      'الخطة الوعائية والمتابعة',
+      'Vascular care plan & follow-up',
+    ),
     SpecialtyClinicType.dermatology => tr('الخطة العلاجية', 'Care plan'),
     SpecialtyClinicType.neurosurgery => tr('الخطة العلاجية', 'Care plan'),
   };
@@ -1938,6 +2712,60 @@ class _SpecialtyClinicPatientFormPageState
         ),
       ),
     ],
+    SpecialtyClinicType.vascularSurgery => [
+      _vascularMeasurementPair(
+        _splitBloodPressureField(),
+        _field(
+          _pulse,
+          tr('النبض (نبضة/دقيقة)', 'Pulse (bpm)'),
+          Icons.monitor_heart_outlined,
+          decimal: true,
+          fieldKey: const Key('vascular-pulse'),
+        ),
+      ),
+      _vascularMeasurementPair(
+        _field(
+          _temperature,
+          tr('الحرارة (°م)', 'Temperature (°C)'),
+          Icons.thermostat_outlined,
+          decimal: true,
+          fieldKey: const Key('vascular-temperature'),
+        ),
+        _field(
+          _oxygenSaturation,
+          tr('تشبع الأكسجين (%)', 'Oxygen saturation (%)'),
+          Icons.air_rounded,
+          decimal: true,
+          fieldKey: const Key('vascular-oxygen-saturation'),
+        ),
+      ),
+      _vascularMeasurementPair(
+        _field(
+          _bloodGlucose,
+          tr('سكر الدم (اختياري)', 'Blood glucose (optional)'),
+          Icons.bloodtype_outlined,
+          decimal: true,
+          fieldKey: const Key('vascular-blood-glucose'),
+        ),
+        _field(
+          _weight,
+          tr('الوزن (كجم)', 'Weight (kg)'),
+          Icons.monitor_weight_outlined,
+          decimal: true,
+          fieldKey: const Key('vascular-weight'),
+        ),
+      ),
+      _vascularMeasurementPair(
+        _field(
+          _height,
+          tr('الطول (سم)', 'Height (cm)'),
+          Icons.height_rounded,
+          decimal: true,
+          fieldKey: const Key('vascular-height'),
+        ),
+        _bmiCard(),
+      ),
+    ],
     SpecialtyClinicType.nutrition || SpecialtyClinicType.dermatology => [
       _weightHeightFields(),
       _bmiCard(),
@@ -2031,6 +2859,10 @@ class _SpecialtyClinicPatientFormPageState
       SpecialtyClinicType.cardiovascular => tr(
         'أمراض القلب والأوعية وعوامل الخطورة',
         'Cardiovascular conditions and risk factors',
+      ),
+      SpecialtyClinicType.vascularSurgery => tr(
+        'الأمراض الوعائية وعوامل الخطورة',
+        'Vascular conditions and risk factors',
       ),
       SpecialtyClinicType.neurosurgery => tr(
         'الحالات العصبية المصاحبة',
@@ -2173,6 +3005,18 @@ class _SpecialtyClinicPatientFormPageState
         base: dermatologyPastHistoryOptions,
         target: _pastHistory,
       ),
+    if (widget.type == SpecialtyClinicType.vascularSurgery)
+      _vascularPicker(
+        fieldKey: const Key('vascular-medical-history'),
+        label: tr(
+          'تفاصيل التاريخ الوعائي والمرضى',
+          'Vascular and medical history',
+        ),
+        icon: Icons.history_edu_outlined,
+        field: _vascularHistoryField,
+        base: _vascularHistoryOptions,
+        target: _medicalHistory,
+      ),
     if (widget.type == SpecialtyClinicType.internalMedicine ||
         widget.type == SpecialtyClinicType.cardiovascular ||
         widget.type == SpecialtyClinicType.dermatology ||
@@ -2183,31 +3027,34 @@ class _SpecialtyClinicPatientFormPageState
         Icons.history_edu_outlined,
         lines: 2,
       ),
-    _pair(
-      widget.type == SpecialtyClinicType.dermatology
-          ? _dermatologyPicker(
-              fieldKey: const Key('dermatology-allergies'),
-              label: tr('الحساسية المعروفة', 'Known allergies'),
-              icon: Icons.warning_amber_rounded,
-              field: _dermatologyAllergyField,
-              base: dermatologyAllergyOptions,
-              target: _allergies,
-            )
-          : _field(
-              _allergies,
-              widget.type == SpecialtyClinicType.nutrition
-                  ? tr('الحساسية الغذائية', 'Food allergies')
-                  : tr('الحساسية المعروفة', 'Known allergies'),
-              Icons.warning_amber_rounded,
-              lines: 2,
-            ),
-      _field(
-        _medications,
-        tr('الأدوية الحالية', 'Current medications'),
-        Icons.medication_outlined,
-        lines: 2,
+    if (widget.type == SpecialtyClinicType.vascularSurgery)
+      _buildVascularMedicationField()
+    else
+      _pair(
+        widget.type == SpecialtyClinicType.dermatology
+            ? _dermatologyPicker(
+                fieldKey: const Key('dermatology-allergies'),
+                label: tr('الحساسية المعروفة', 'Known allergies'),
+                icon: Icons.warning_amber_rounded,
+                field: _dermatologyAllergyField,
+                base: dermatologyAllergyOptions,
+                target: _allergies,
+              )
+            : _field(
+                _allergies,
+                widget.type == SpecialtyClinicType.nutrition
+                    ? tr('الحساسية الغذائية', 'Food allergies')
+                    : tr('الحساسية المعروفة', 'Known allergies'),
+                Icons.warning_amber_rounded,
+                lines: 2,
+              ),
+        _field(
+          _medications,
+          tr('الأدوية الحالية', 'Current medications'),
+          Icons.medication_outlined,
+          lines: 2,
+        ),
       ),
-    ),
   ];
 
   Widget _pair(Widget first, Widget second) => LayoutBuilder(
@@ -2215,6 +3062,22 @@ class _SpecialtyClinicPatientFormPageState
       final singleColumnWidth =
           widget.type == SpecialtyClinicType.plasticSurgery ? 280 : 520;
       if (constraints.maxWidth < singleColumnWidth) {
+        return Column(children: [first, const SizedBox(height: 10), second]);
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: first),
+          const SizedBox(width: 10),
+          Expanded(child: second),
+        ],
+      );
+    },
+  );
+
+  Widget _vascularMeasurementPair(Widget first, Widget second) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 330) {
         return Column(children: [first, const SizedBox(height: 10), second]);
       }
       return Row(
@@ -2242,41 +3105,79 @@ class _SpecialtyClinicPatientFormPageState
     return Container(
       key: key,
       margin: const EdgeInsets.only(bottom: 15),
-      padding: const EdgeInsets.all(16),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(21),
-        border: Border.all(color: const Color(0xFFE3E9F0)),
+        border: Border.all(
+          color: widget.type == SpecialtyClinicType.vascularSurgery
+              ? _accent.withValues(alpha: 0.20)
+              : const Color(0xFFE3E9F0),
+        ),
+        boxShadow: widget.type == SpecialtyClinicType.vascularSurgery
+            ? [
+                BoxShadow(
+                  color: _accent.withValues(alpha: 0.08),
+                  blurRadius: 16,
+                  offset: const Offset(0, 5),
+                ),
+              ]
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: _accent.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, color: _accent, size: 20),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+            decoration: BoxDecoration(
+              color: _accent.withValues(
+                alpha: widget.type == SpecialtyClinicType.vascularSurgery
+                    ? 0.09
+                    : 0.04,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    color: Color(0xFF26384A),
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
+              border: Border(
+                bottom: BorderSide(color: _accent.withValues(alpha: 0.12)),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _accent.withValues(alpha: 0.18)),
+                  ),
+                  child: Icon(icon, color: _accent, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: Color(0xFF26384A),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
-              ),
-            ],
+                if (widget.type == SpecialtyClinicType.vascularSurgery)
+                  Icon(
+                    Icons.medical_services_outlined,
+                    color: _accent.withValues(alpha: 0.55),
+                    size: 19,
+                  ),
+              ],
+            ),
           ),
-          const SizedBox(height: 14),
-          ...spaced,
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: spaced,
+            ),
+          ),
         ],
       ),
     );
@@ -2596,7 +3497,13 @@ class _SpecialtyClinicPatientFormPageState
               child: FilledButton.icon(
                 onPressed: _save,
                 icon: const Icon(Icons.save_outlined),
-                label: Text(tr('حفظ ملف المريض', 'Save patient file')),
+                label: Text(
+                  widget.newVisit
+                      ? tr('حفظ الزيارة', 'Save visit')
+                      : widget.patient != null
+                      ? tr('حفظ التعديلات', 'Save changes')
+                      : tr('حفظ ملف المريض', 'Save patient file'),
+                ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(50),
                   backgroundColor: _accent,

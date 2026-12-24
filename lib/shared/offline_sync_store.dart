@@ -330,6 +330,33 @@ class OfflineSyncStore with WidgetsBindingObserver {
     });
     await _box.put('file:$ownerId:$bucket:$path', bytes);
     await _refreshState();
+
+    // The first save must not depend on the outbox worker winning a race with
+    // the UI. A signed-in upload is sent immediately; only connectivity
+    // failures are left in the outbox for retry.
+    if (client.auth.currentUser != null) {
+      try {
+        await client.storage
+            .from(bucket)
+            .uploadBinary(
+              path,
+              bytes,
+              fileOptions: FileOptions(contentType: contentType, upsert: true),
+            )
+            .timeout(const Duration(seconds: 45));
+        await _box.delete(queueKey);
+        await _refreshState();
+        return path;
+      } on Object catch (error) {
+        if (!isNetworkError(error)) {
+          await _box.delete(queueKey);
+          await _box.delete('file:$ownerId:$bucket:$path');
+          await _refreshState();
+          rethrow;
+        }
+      }
+    }
+
     await syncPending();
     return path;
   }
@@ -341,15 +368,21 @@ class OfflineSyncStore with WidgetsBindingObserver {
   }) async {
     final ownerId = _ownerId(client);
     final cacheKey = 'file:$ownerId:$bucket:$path';
+    final cached = readCachedFile(client: client, bucket: bucket, path: path);
+    if (cached != null) return cached;
+
     try {
       final bytes = await client.storage.from(bucket).download(path);
       await _box.put(cacheKey, bytes);
       return bytes;
     } catch (error) {
+      final afterFailure = readCachedFile(
+        client: client,
+        bucket: bucket,
+        path: path,
+      );
+      if (afterFailure != null) return afterFailure;
       if (!isNetworkError(error)) rethrow;
-      final cached = _box.get(cacheKey);
-      if (cached is Uint8List) return cached;
-      if (cached is List<int>) return Uint8List.fromList(cached);
       rethrow;
     }
   }
@@ -694,6 +727,18 @@ class OfflineSyncStore with WidgetsBindingObserver {
     await _box.close();
     state.dispose();
   }
+}
+
+String? describeMissingStoredImage(Object error) {
+  final message = error.toString().toLowerCase();
+  if (message.contains('nosuchkey') ||
+      message.contains('object not found') ||
+      (message.contains('storageexception') &&
+          message.contains('statuscode: 404'))) {
+    return 'الصورة لم تعد موجودة في التخزين السحابي. أعد فتح الملف وارفع '
+        'الصورة مجددًا بعد التأكد من اكتمال المزامنة.';
+  }
+  return null;
 }
 
 class OfflineSyncState {

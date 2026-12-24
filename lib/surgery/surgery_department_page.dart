@@ -3,6 +3,7 @@ import 'package:hospmaster/auth/account_button.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/patient_follow_up_sheet_page.dart';
 import 'package:hospmaster/surgery/pediatric_surgery_waiting_repository.dart';
+import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:hospmaster/shared/photo_tools.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1331,7 +1332,12 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
                 );
               } catch (error) {
                 messenger.showSnackBar(
-                  SnackBar(content: Text('تعذر فتح الصورة: $error')),
+                  SnackBar(
+                    content: Text(
+                      'تعذر فتح الصورة: '
+                      '${describeMissingStoredImage(error) ?? error}',
+                    ),
+                  ),
                 );
               }
             }
@@ -2226,9 +2232,14 @@ class _PediatricSurgeryPageState extends State<PediatricSurgeryPage>
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('تعذر فتح صور المريض: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تعذر فتح صور المريض: '
+            '${describeMissingStoredImage(error) ?? error}',
+          ),
+        ),
+      );
     }
   }
 

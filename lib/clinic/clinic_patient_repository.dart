@@ -6,6 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 String describeClinicPatientStorageError(Object error) {
   final text = error.toString();
+  final imageError = describeMissingStoredImage(error);
+  if (imageError != null) return imageError;
   if (text.contains('No approved workspace for service service')) {
     return 'إعداد حفظ العيادات يحتاج تحديثًا في Supabase. '
         'شغّل supabase/migrations/20261211_fix_clinic_patient_workspace.sql.';
@@ -35,9 +37,11 @@ class ClinicPatientRepository {
   static const _table = 'clinic_patients';
   static const _plasticSurgeryImagesBucket = 'plastic_surgery_patient_images';
   static const _dermatologyImagesBucket = 'dermatology_patient_images';
+  static const _vascularSurgeryImagesBucket = 'vascular_surgery_patient_images';
 
   static String _bucketFor(String service) => switch (service) {
     'dermatology_clinic' => _dermatologyImagesBucket,
+    'vascular_surgery_clinic' => _vascularSurgeryImagesBucket,
     _ => _plasticSurgeryImagesBucket,
   };
 

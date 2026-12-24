@@ -11,6 +11,8 @@ import 'supabase_config.dart';
 /// Turns Supabase errors into a short Arabic message the user can act on.
 String describeSupabaseError(Object error) {
   final text = '$error';
+  final imageError = describeMissingStoredImage(error);
+  if (imageError != null) return imageError;
   if (text.contains('department_schedules')) {
     return 'جدول department_schedules غير موجود. شغّل ملف '
         'supabase/migrations/20261201_department_schedules.sql ثم أعد المحاولة.';

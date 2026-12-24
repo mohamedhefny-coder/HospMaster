@@ -151,6 +151,12 @@ class HospService {
     englishName: 'Cardiovascular Clinic',
     icon: Icons.favorite_border_rounded,
   );
+  static const vascularSurgeryClinic = HospService._(
+    key: 'vascular_surgery_clinic',
+    arabicName: 'عيادة جراحة الأوعية الدموية',
+    englishName: 'Vascular Surgery Clinic',
+    icon: Icons.bloodtype_outlined,
+  );
   static const dermatologyClinic = HospService._(
     key: 'dermatology_clinic',
     arabicName: 'عيادة الجلدية',
@@ -190,6 +196,7 @@ class HospService {
     nutritionClinic,
     plasticSurgeryClinic,
     cardiovascularClinic,
+    vascularSurgeryClinic,
     dermatologyClinic,
     neurosurgeryClinic,
     otherWaitingLists,

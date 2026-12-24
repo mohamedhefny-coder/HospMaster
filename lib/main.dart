@@ -18,10 +18,11 @@ import 'package:hospmaster/clinic/plastic_surgery_photo_gallery.dart';
 import 'package:hospmaster/clinic/plastic_surgery_patient_profile_page.dart';
 import 'package:hospmaster/clinic/dermatology_patient_profile_page.dart';
 import 'package:hospmaster/clinic/specialty_clinic_patient_form_page.dart';
+import 'package:hospmaster/clinic/vascular_clinic_view.dart';
+import 'package:hospmaster/clinic/vascular_patient_profile_page.dart';
 import 'package:hospmaster/parameters/medical_formulas_page.dart';
 import 'package:hospmaster/shared/contact_us_page.dart';
 import 'package:hospmaster/shared/install_app_buttons.dart';
-import 'package:hospmaster/shared/offline_sync_banner.dart';
 import 'package:hospmaster/shared/offline_sync_store.dart';
 import 'package:hospmaster/surgery/admin_access.dart';
 import 'package:hospmaster/surgery/custom_waiting_lists_section.dart';
@@ -66,6 +67,7 @@ enum ClinicKind {
   nutrition,
   plasticSurgery,
   cardiovascular,
+  vascularSurgery,
   dermatology,
   neurosurgery,
 }
@@ -116,10 +118,7 @@ class HospMasterApp extends StatelessWidget {
       builder: (context, child) => SafeArea(
         top: false,
         child: Column(
-          children: [
-            const OfflineSyncBanner(),
-            Expanded(child: child ?? const SizedBox.shrink()),
-          ],
+          children: [Expanded(child: child ?? const SizedBox.shrink())],
         ),
       ),
       theme: ThemeData(
@@ -218,6 +217,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
   bool _canViewPediatricAccounts = true;
   bool _canViewObgynAccounts = true;
   bool _canViewDermatologyAccounts = true;
+  bool _canViewVascularAccounts = true;
   String _pediatricPatientSearch = '';
   final TextEditingController _pediatricPatientSearchController =
       TextEditingController();
@@ -253,6 +253,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       _can(HospService.nutritionClinic) ||
       _can(HospService.plasticSurgeryClinic) ||
       _can(HospService.cardiovascularClinic) ||
+      _can(HospService.vascularSurgeryClinic) ||
       _can(HospService.dermatologyClinic) ||
       _can(HospService.neurosurgeryClinic);
   bool get _canMedicalParameters =>
@@ -1482,6 +1483,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           type: _specialtyTypeFor(kind),
           isArabic: _isArabic,
           clinicName: _serviceFor(_serviceForClinic(kind)).label(_isArabic),
+          medicationSuggestions: _medicationSuggestions,
         ),
       ),
     );
@@ -1519,6 +1521,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
           _openDermatologyProfile(patient);
         } else if (patient.type == SpecialtyClinicType.plasticSurgery) {
           _openPlasticSurgeryProfile(patient);
+        } else if (patient.type == SpecialtyClinicType.vascularSurgery) {
+          _openVascularProfile(patient);
         }
       });
     }
@@ -1533,6 +1537,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       HospService.nutritionClinic.key: SpecialtyClinicType.nutrition,
       HospService.plasticSurgeryClinic.key: SpecialtyClinicType.plasticSurgery,
       HospService.cardiovascularClinic.key: SpecialtyClinicType.cardiovascular,
+      HospService.vascularSurgeryClinic.key:
+          SpecialtyClinicType.vascularSurgery,
       HospService.dermatologyClinic.key: SpecialtyClinicType.dermatology,
       HospService.neurosurgeryClinic.key: SpecialtyClinicType.neurosurgery,
     };
@@ -1575,6 +1581,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     ClinicKind.nutrition => SpecialtyClinicType.nutrition,
     ClinicKind.plasticSurgery => SpecialtyClinicType.plasticSurgery,
     ClinicKind.cardiovascular => SpecialtyClinicType.cardiovascular,
+    ClinicKind.vascularSurgery => SpecialtyClinicType.vascularSurgery,
     ClinicKind.dermatology => SpecialtyClinicType.dermatology,
     ClinicKind.neurosurgery => SpecialtyClinicType.neurosurgery,
     ClinicKind.obgyn || ClinicKind.pediatrics => throw ArgumentError.value(
@@ -1592,6 +1599,7 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     ClinicKind.nutrition => HospService.nutritionClinic,
     ClinicKind.plasticSurgery => HospService.plasticSurgeryClinic,
     ClinicKind.cardiovascular => HospService.cardiovascularClinic,
+    ClinicKind.vascularSurgery => HospService.vascularSurgeryClinic,
     ClinicKind.dermatology => HospService.dermatologyClinic,
     ClinicKind.neurosurgery => HospService.neurosurgeryClinic,
   };
@@ -1853,6 +1861,16 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
                 descriptionEn: 'Track cardiovascular concerns and vital signs',
                 colors: const [Color(0xFFD94B58), Color(0xFF8F2639)],
               ),
+            if (_can(HospService.vascularSurgeryClinic))
+              _specialtyClinicCard(
+                kind: ClinicKind.vascularSurgery,
+                service: HospService.vascularSurgeryClinic,
+                descriptionAr:
+                    'تقييم العوارض الوعائية والتاريخ المرضي والجراحي',
+                descriptionEn:
+                    'Vascular complaints, medical history, and surgical history',
+                colors: const [Color(0xFF397A98), Color(0xFF1E4C66)],
+              ),
             if (_can(HospService.dermatologyClinic))
               _specialtyClinicCard(
                 kind: ClinicKind.dermatology,
@@ -1894,7 +1912,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       colors: colors,
       onTap: () async {
         if (await _ensureDoctorName() && mounted) {
-          final canViewAccounts = kind == ClinicKind.dermatology
+          final canViewAccounts =
+              kind == ClinicKind.dermatology ||
+                  kind == ClinicKind.vascularSurgery
               ? await _accountsPermission(service)
               : true;
           if (!mounted || canViewAccounts == null) return;
@@ -1906,6 +1926,9 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
               _canViewDermatologyAccounts = canViewAccounts;
               _dermatologyView = DermatologyView.all;
               _dermatologyMainTab = DermatologyMainTab.cases;
+            }
+            if (kind == ClinicKind.vascularSurgery) {
+              _canViewVascularAccounts = canViewAccounts;
             }
           });
         }
@@ -2059,11 +2082,27 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       SpecialtyClinicType.nutrition => const Color(0xFF4A8B42),
       SpecialtyClinicType.plasticSurgery => const Color(0xFFB05D8C),
       SpecialtyClinicType.cardiovascular => const Color(0xFFD94B58),
+      SpecialtyClinicType.vascularSurgery => const Color(0xFF397A98),
       SpecialtyClinicType.dermatology => const Color(0xFF588C78),
       SpecialtyClinicType.neurosurgery => const Color(0xFF6574B8),
     };
     if (type == SpecialtyClinicType.dermatology) {
       return _dermatologyClinicManager(service, accent);
+    }
+    if (type == SpecialtyClinicType.vascularSurgery) {
+      return VascularClinicView(
+        patients: _specialtyClinicPatients
+            .where((patient) => patient.type == type)
+            .toList(),
+        isArabic: _isArabic,
+        title: _serviceFor(service).label(_isArabic),
+        canViewAccounts: _canViewVascularAccounts,
+        loadError: _clinicRecordsError,
+        onRetry: _loadOtherClinicPatients,
+        onAddPatient: () => _showAddClinicPatient(kind),
+        onOpenPatient: _openVascularProfile,
+        onEditPatient: _editVascularPatient,
+      );
     }
     final query = _specialtyPatientSearch.trim().toLowerCase();
     final patients = [
@@ -2699,6 +2738,10 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
       'متابعة الشكوى القلبية والعلامات الحيوية',
       'Track cardiovascular concerns and vital signs',
     ),
+    SpecialtyClinicType.vascularSurgery => tr(
+      'تقييم العوارض الوعائية والتاريخ المرضي والجراحي',
+      'Assess vascular complaints, medical history, and surgical history',
+    ),
     SpecialtyClinicType.dermatology => tr(
       'توثيق الشكوى الجلدية والتاريخ المرضي والعلاج',
       'Record skin concerns, medical history, and treatment',
@@ -2755,6 +2798,94 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
     );
   }
 
+  void _openVascularProfile(SpecialtyClinicPatient patient) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VascularPatientProfilePage(
+          patient: patient,
+          repository: _clinicPatientRepository,
+          isArabic: _isArabic,
+          onEdit: _editVascularPatient,
+          onPatientChanged: _updateSpecialtyClinicPatient,
+          doctorName: _doctorName ?? '',
+        ),
+      ),
+    );
+  }
+
+  List<String> get _medicationSuggestions => [
+    for (final patient in _specialtyClinicPatients)
+      if (patient.medications.trim().isNotEmpty) patient.medications,
+    for (final patient in _pediatricPatients)
+      if (patient.currentMedications.trim().isNotEmpty)
+        patient.currentMedications,
+  ];
+
+  Future<SpecialtyClinicPatient?> _editVascularPatient(
+    SpecialtyClinicPatient current, {
+    bool newVisit = false,
+  }) async {
+    var updated = await Navigator.of(context).push<SpecialtyClinicPatient>(
+      MaterialPageRoute(
+        builder: (_) => SpecialtyClinicPatientFormPage(
+          type: current.type,
+          isArabic: _isArabic,
+          clinicName: _serviceFor(
+            HospService.vascularSurgeryClinic,
+          ).label(_isArabic),
+          medicationSuggestions: _medicationSuggestions,
+          patient: current,
+          newVisit: newVisit,
+        ),
+      ),
+    );
+    if (updated == null || !mounted) return null;
+    int indexOfCurrent() => _specialtyClinicPatients.indexWhere(
+      (patient) =>
+          identical(patient, current) ||
+          (current.id != null && patient.id == current.id),
+    );
+    // Images may have been uploaded while the form was open.
+    final latestIndex = indexOfCurrent();
+    if (latestIndex >= 0) {
+      updated = updated.withAttachmentsFrom(
+        _specialtyClinicPatients[latestIndex],
+      );
+    }
+    if (!widget.isGuest) {
+      try {
+        final row = await _clinicPatientRepository.savePatient(
+          service: HospService.vascularSurgeryClinic.key,
+          name: updated.name,
+          details: updated.toJson(),
+          id: updated.id,
+          createdAt: updated.createdAt,
+        );
+        updated = SpecialtyClinicPatient.fromJson(row);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                tr(
+                  'تعذر تحديث ملف المريض: ${describeClinicPatientStorageError(error)}',
+                  'Could not update patient: $error',
+                ),
+              ),
+            ),
+          );
+        }
+        return null;
+      }
+    }
+    if (!mounted) return null;
+    final index = indexOfCurrent();
+    if (index >= 0) {
+      setState(() => _specialtyClinicPatients[index] = updated!);
+    }
+    return updated;
+  }
+
   void _openPlasticSurgeryPhotoGallery(SpecialtyClinicPatient patient) {
     showModalBottomSheet<void>(
       context: context,
@@ -2780,6 +2911,8 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         HospService.plasticSurgeryClinic.icon,
       SpecialtyClinicType.cardiovascular =>
         HospService.cardiovascularClinic.icon,
+      SpecialtyClinicType.vascularSurgery =>
+        HospService.vascularSurgeryClinic.icon,
       SpecialtyClinicType.dermatology => HospService.dermatologyClinic.icon,
       SpecialtyClinicType.neurosurgery => HospService.neurosurgeryClinic.icon,
     };
@@ -2928,6 +3061,12 @@ class _HospitalDashboardState extends State<HospitalDashboard> {
         if (patient.bloodPressure.isNotEmpty)
           '${tr('ضغط', 'BP')} ${patient.bloodPressure}',
         if (patient.pulse.isNotEmpty) '${patient.pulse} bpm',
+      ].join(' · '),
+      SpecialtyClinicType.vascularSurgery => [
+        if (patient.complaint.isNotEmpty) patient.complaint,
+        if (patient.duration.isNotEmpty)
+          '${tr('المدة', 'Duration')} ${patient.duration}',
+        ...patient.conditions.take(2),
       ].join(' · '),
       SpecialtyClinicType.dermatology => [
         if (patient.complaint.isNotEmpty) patient.complaint,

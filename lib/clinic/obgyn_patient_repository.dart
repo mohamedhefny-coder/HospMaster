@@ -384,6 +384,16 @@ class SupabaseObgynPatientRepository implements ObgynPatientRepository {
 
 String describeObgynPatientStorageError(Object error) {
   final message = '$error';
+  final imageError = describeMissingStoredImage(error);
+  if (imageError != null) return imageError;
+  if (message.contains('hemoglobin') &&
+      (message.contains('column') ||
+          message.contains('PGRST204') ||
+          message.contains('schema cache'))) {
+    return 'حقل الهيموجلوبين في زيارات السيدة غير جاهز. شغّل ملف '
+        'supabase/migrations/20261224_obgyn_visit_vitals_repair.sql في Supabase '
+        'ثم أعد المحاولة.';
+  }
   if (message.contains('address') &&
       (message.contains('column') ||
           message.contains('PGRST204') ||

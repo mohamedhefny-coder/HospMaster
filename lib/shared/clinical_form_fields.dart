@@ -174,6 +174,48 @@ class ComplaintDetailsController extends ChangeNotifier {
     return base.isEmpty ? suffix : '$base | $suffix';
   }
 
+  /// Reads the details added by [appendTo] back into this controller and
+  /// returns the remaining complaint text.
+  String restore(String complaint) {
+    final split = complaint.lastIndexOf(' | ');
+    final suffix = split < 0 ? complaint : complaint.substring(split + 3);
+    var restoredOnset = '';
+    var restoredCourse = '';
+    var restoredDuration = '';
+    var restoredUnit = 'days';
+    for (final part in suffix.split(' · ')) {
+      final separator = part.indexOf(': ');
+      if (separator < 0) return complaint;
+      final value = part.substring(separator + 2);
+      switch (part.substring(0, separator)) {
+        case 'البداية' || 'Onset':
+          restoredOnset = value == 'مفاجئة' || value == 'Sudden'
+              ? 'sudden'
+              : 'gradual';
+        case 'المسار' || 'Course':
+          restoredCourse = value.startsWith('متزايدة') || value == 'Increasing'
+              ? 'increasing'
+              : 'decreasing';
+        case 'المدة' || 'Duration':
+          final words = value.split(' ');
+          restoredDuration = words.first;
+          restoredUnit = switch (words.last) {
+            'شهور' || 'months' => 'months',
+            'سنوات' || 'years' => 'years',
+            _ => 'days',
+          };
+        default:
+          return complaint;
+      }
+    }
+    onset = restoredOnset;
+    course = restoredCourse;
+    duration = restoredDuration;
+    durationUnit = restoredUnit;
+    notifyListeners();
+    return split < 0 ? '' : complaint.substring(0, split);
+  }
+
   String durationSummary({required bool isArabic}) => duration.isEmpty
       ? ''
       : '$duration ${isArabic ? _unitAr(durationUnit) : durationUnit}';

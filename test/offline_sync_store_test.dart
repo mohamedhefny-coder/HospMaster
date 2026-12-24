@@ -89,8 +89,30 @@ void main() {
       bytes,
     );
     expect(
+      await store.downloadFile(
+        client: client,
+        bucket: 'surgery_patient_files',
+        path: path,
+      ),
+      bytes,
+    );
+    expect(
       box.keys.whereType<String>().where((key) => key.startsWith('outbox:')),
       hasLength(1),
+    );
+  });
+
+  test('describes a missing storage image without exposing raw internals', () {
+    expect(
+      describeMissingStoredImage(
+        StorageException(
+          'StorageException(message: Object not found, statusCode: 404, '
+          'error: NoSuchKey)',
+          statusCode: '404',
+          error: 'NoSuchKey',
+        ),
+      ),
+      contains('أعد فتح الملف وارفع الصورة مجددًا'),
     );
   });
 

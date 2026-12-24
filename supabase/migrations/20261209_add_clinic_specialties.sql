@@ -26,6 +26,7 @@ alter table public.service_access
       'nutrition_clinic',
       'plastic_surgery_clinic',
       'cardiovascular_clinic',
+      'vascular_surgery_clinic',
       'dermatology_clinic',
       'neurosurgery_clinic',
       'other_waiting_lists'
@@ -39,6 +40,7 @@ from (
   values
     ('plastic_surgery_clinic', 'عيادة جراحة التجميل'),
     ('cardiovascular_clinic', 'عيادة القلب والأوعية الدموية'),
+    ('vascular_surgery_clinic', 'عيادة جراحة الأوعية الدموية'),
     ('dermatology_clinic', 'عيادة الجلدية'),
     ('neurosurgery_clinic', 'عيادة جراحة المخ والأعصاب')
 ) as clinic(service, display_name)
@@ -61,6 +63,7 @@ alter table public.clinic_patients
       'nutrition_clinic',
       'plastic_surgery_clinic',
       'cardiovascular_clinic',
+      'vascular_surgery_clinic',
       'dermatology_clinic',
       'neurosurgery_clinic'
     )
